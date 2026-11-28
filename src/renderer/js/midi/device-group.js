@@ -5,7 +5,7 @@
 const MIRROR = /^MIDIIN\d+\s*\((.*)\)\s*$/i
 
 const trimmed = name => (name || '').trim()
-const keyOf = name => (MIRROR.exec(trimmed(name))?.[1] ?? trimmed(name)).trim().toLowerCase()
+export const keyOf = name => (MIRROR.exec(trimmed(name))?.[1] ?? trimmed(name)).trim().toLowerCase()
 
 /** [{id,name}] -> [{key, name, ids[], primaryId}]. Primary is the plain-named port, else the first. */
 export function groupInputs(inputs) {

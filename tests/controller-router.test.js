@@ -34,6 +34,13 @@ describe('controller router', () => {
     expect(view.turnKnob).toHaveBeenCalledWith(0)
   })
 
+  it('knob seed is not shared between two devices on the same cc', () => {
+    const { router, applyKnob } = setup()
+    router.handle(cc(36, 10, 'SMC-PAD'))
+    router.handle(cc(36, 90, 'MIDIIN2 (SMC-PAD)'))   // seeds its own control: no delta
+    expect(applyKnob).not.toHaveBeenCalled()
+  })
+
   it('works without knob-roles (applyKnob absent)', () => {
     const run = vi.fn()
     const router = createControllerRouter({ profileFor: () => SMC_PAD, overrides: () => ({}), knobCtx: () => ({}), run, actions: {}, view: () => null })

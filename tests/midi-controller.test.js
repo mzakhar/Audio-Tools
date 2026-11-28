@@ -19,7 +19,7 @@ function setupMockMidi(inputs = []) {
 beforeEach(() => {
   // Reset internal state
   MidiController._access = null
-  MidiController._input = null
+  MidiController._inputs = new Map()
 })
 
 describe('requestAccess', () => {
@@ -80,12 +80,41 @@ describe('device velocity curve', () => {
     const seen = []
     const listener = e => seen.push(e.detail.velocity)
     document.addEventListener('midi-event', listener)
-    MidiController.selectInput('p')
-    MidiController._input.onmidimessage(noteOn(110))
-    MidiController.selectInput('k')
-    MidiController._input.onmidimessage(noteOn(110))
+    MidiController.setEnabledInputs(['p', 'k'])
+    MidiController._access.inputs.get('p').onmidimessage(noteOn(110))
+    MidiController._access.inputs.get('k').onmidimessage(noteOn(110))
     document.removeEventListener('midi-event', listener)
     expect(seen).toEqual([127, 110])
+  })
+
+  it('two inputs report their own device/deviceKey; disabling clears the handler', async () => {
+    const inputs = setupMockMidi([{ id: 'p', name: 'SMC-PAD' }, { id: 'm', name: 'MIDIIN2 (SMC-PAD)' }, { id: 'k', name: 'Keystation' }])
+    await MidiController.requestAccess()
+    const seen = []
+    const listener = e => seen.push([e.detail.device, e.detail.deviceKey])
+    document.addEventListener('midi-event', listener)
+    MidiController.setEnabledInputs(['p', 'm', 'k'])
+    expect(inputs.get('m').onmidimessage).toBe(null) // mirror group opens once
+    inputs.get('p').onmidimessage(noteOn(110))
+    inputs.get('k').onmidimessage(noteOn(110))
+    MidiController.setEnabledInputs(['k'])
+    expect(inputs.get('p').onmidimessage).toBe(null)
+    document.removeEventListener('midi-event', listener)
+    expect(seen).toEqual([['SMC-PAD', 'smc-pad'], ['Keystation', 'keystation']])
+  })
+
+  it('note maps are per device', async () => {
+    setupMockMidi([{ id: 'p', name: 'SMC-PAD' }, { id: 'k', name: 'Keystation' }])
+    await MidiController.requestAccess()
+    MidiController.setEnabledInputs(['p', 'k'])
+    MidiController.setNoteMap('smc-pad', new Map([[20, 36]]))
+    const pitches = []
+    const listener = e => pitches.push(e.detail.pitch)
+    document.addEventListener('midi-event', listener)
+    MidiController._access.inputs.get('p').onmidimessage({ data: new Uint8Array([0x99, 20, 100]), timeStamp: 1 })
+    MidiController._access.inputs.get('k').onmidimessage({ data: new Uint8Array([0x99, 20, 100]), timeStamp: 1 })
+    document.removeEventListener('midi-event', listener)
+    expect(pitches).toEqual([36, 20])
   })
 })
 
@@ -106,18 +135,19 @@ describe('SMC-PAD LED link hooks', () => {
     MidiController._sysex = true
     MidiController._access.outputs = new Map([['o', { name: 'SMC-PAD' }]])
     MidiController.selectInput('p')
-    expect(MidiController.selectedOutput().name).toBe('SMC-PAD')
+    expect(MidiController.outputFor('smc-pad').name).toBe('SMC-PAD')
 
     const sysex = []
-    MidiController.onSysex = bytes => sysex.push(bytes)
+    MidiController.onSysex = (bytes, key) => sysex.push([bytes, key])
     const pitches = []
     const listener = e => pitches.push(e.detail.pitch)
     document.addEventListener('midi-event', listener)
-    MidiController.setNoteMap(new Map([[20, 36]]))
-    MidiController._input.onmidimessage({ data: new Uint8Array([0xf0, 0x00, 0xf7]), timeStamp: 1 })
-    MidiController._input.onmidimessage({ data: new Uint8Array([0x99, 20, 100]), timeStamp: 1 })
-    MidiController._input.onmidimessage({ data: new Uint8Array([0x89, 20, 64]), timeStamp: 1 })
-    MidiController._input.onmidimessage({ data: new Uint8Array([0x99, 60, 100]), timeStamp: 1 })
+    MidiController.setNoteMap('smc-pad', new Map([[20, 36]]))
+    const port = MidiController._access.inputs.get('p')
+    port.onmidimessage({ data: new Uint8Array([0xf0, 0x00, 0xf7]), timeStamp: 1 })
+    port.onmidimessage({ data: new Uint8Array([0x99, 20, 100]), timeStamp: 1 })
+    port.onmidimessage({ data: new Uint8Array([0x89, 20, 64]), timeStamp: 1 })
+    port.onmidimessage({ data: new Uint8Array([0x99, 60, 100]), timeStamp: 1 })
     document.removeEventListener('midi-event', listener)
     MidiController.onSysex = null
     expect(sysex).toHaveLength(1)
@@ -133,10 +163,11 @@ describe('note map swap', () => {
     const seen = []
     const listener = e => seen.push(`${e.detail.kind}:${e.detail.pitch}`)
     document.addEventListener('midi-event', listener)
-    MidiController.setNoteMap(new Map([[20, 36]]))
-    MidiController._input.onmidimessage({ data: new Uint8Array([0x99, 20, 100]), timeStamp: 1 })
-    MidiController.setNoteMap(null)
-    MidiController._input.onmidimessage({ data: new Uint8Array([0x89, 20, 64]), timeStamp: 1 })
+    const port = MidiController._access.inputs.get('p')
+    MidiController.setNoteMap('smc-pad', new Map([[20, 36]]))
+    port.onmidimessage({ data: new Uint8Array([0x99, 20, 100]), timeStamp: 1 })
+    MidiController.setNoteMap('smc-pad', null)
+    port.onmidimessage({ data: new Uint8Array([0x89, 20, 64]), timeStamp: 1 })
     document.removeEventListener('midi-event', listener)
     expect(seen).toEqual(['note-on:36', 'note-off:36'])
   })

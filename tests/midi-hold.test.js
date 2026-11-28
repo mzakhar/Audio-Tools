@@ -74,6 +74,16 @@ describe('holdReducer', () => {
     expect(holdReducer(s, event).emit).toEqual([event])
   })
 
+  it('two devices on one channel are independent; flush keeps device', () => {
+    const A = { deviceKey: 'a', device: 'A' }
+    const B = { deviceKey: 'b', device: 'B' }
+    let s = holdReducer(undefined, { ...pedalDown(0), ...A }).state
+    expect(holdReducer(s, { ...noteOff(0, 60), ...B }).emit).toEqual([{ ...noteOff(0, 60), ...B }])
+    s = holdReducer(s, { ...noteOff(0, 62), ...A }).state
+    expect(holdReducer(s, { ...pedalUp(0), ...B }).emit).toEqual([])
+    expect(holdReducer(s, { ...pedalUp(0), ...A }).emit).toEqual([{ ...noteOff(0, 62), ...A }])
+  })
+
   it('a message that changes nothing returns the identical state object, no allocation', () => {
     const s = holdReducer(undefined, pedalDown(0)).state
     const event = { kind: 'poly-aftertouch', channel: 0, pitch: 60, pressure: 80 }

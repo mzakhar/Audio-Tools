@@ -5,7 +5,7 @@
 import Palettes from '../palettes.js'
 import { kitFor, DEFAULT_KIT_ID } from '../pads/kit.js'
 import { openDialog } from '../ui/dialog.js'
-import { SetTrackInstrument, SetTrackMidiChannel } from '../store/ProjectStore.js'
+import { SetTrackInstrument, SetTrackMidiChannel, SetTrackMidiDevice } from '../store/ProjectStore.js'
 import { fm1Descriptor, fm1InstrumentFor, FM1_MHZ_CHOICES, slowWarning } from '../fm1/descriptor.js'
 import { downloadFirmware } from '../fm1/download.js'
 
@@ -317,7 +317,15 @@ export class InstrumentSettings {
     for (let value = 0; value < 16; value++) option(channel, String(value), `Channel ${value + 1}${value === 9 ? ' · Drums' : ''}`)
     channel.value = track.midiChannel ?? ''
     channel.onchange = () => this.deps.store.dispatch(SetTrackMidiChannel(track.id, channel.value === '' ? null : Number(channel.value)))
-    this.bodyEl.append(field('Input', channel), note('Omni plays every channel unless another track claims one.'))
+    const device = document.createElement('select')
+    option(device, '', 'Any device')
+    const devices = this.deps.getMidiDevices?.() ?? []
+    for (const { key, name } of devices) option(device, key, name)
+    if (track.midiDevice && !devices.some(d => d.key === track.midiDevice)) option(device, track.midiDevice, `${track.midiDevice} (not connected)`)
+    device.value = track.midiDevice ?? ''
+    device.onchange = () => this.deps.store.dispatch(SetTrackMidiDevice(track.id, device.value === '' ? null : device.value))
+    this.bodyEl.append(field('Device', device), field('Channel', channel),
+      note('Omni plays every channel unless another track claims one. A track bound to a device with Omni takes every channel of that device.'))
   }
 
   // ── Expression ───────────────────────────────────────────────────────────

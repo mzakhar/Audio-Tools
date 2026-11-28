@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import ProjectStore, {
   AddTrack, AddClip,
   AddMidiNote, RemoveMidiNote, MoveMidiNote, ResizeMidiNote, SetMidiNoteVelocity,
-  SetTrackMidiChannel, SetTrackInstrument, SetTrackInstrumentProgram, AddRack, RemoveRack
+  SetTrackMidiChannel, SetTrackMidiDevice, SetTrackInstrument, SetTrackInstrumentProgram, AddRack, RemoveRack
 } from '../src/renderer/js/store/ProjectStore.js'
 import { paletteDefaults } from '../src/renderer/js/palettes.js'
 
@@ -132,6 +132,20 @@ describe('SetTrackMidiChannel', () => {
     ProjectStore.dispatch(AddTrack('midi', 'MIDI'))
     ProjectStore.dispatch(SetTrackMidiChannel('ghost', 3))
     expect(ProjectStore.getState().tracks[0].midiChannel).toBeUndefined()
+  })
+})
+
+describe('SetTrackMidiDevice', () => {
+  it('sets, clears, and no-ops for unknown tracks; version stays 7', () => {
+    ProjectStore.dispatch(AddTrack('midi', 'MIDI'))
+    const trackId = ProjectStore.getState().tracks[0].id
+    ProjectStore.dispatch(SetTrackMidiDevice(trackId, 'smc-pad'))
+    expect(ProjectStore.getState().tracks[0].midiDevice).toBe('smc-pad')
+    ProjectStore.dispatch(SetTrackMidiDevice('ghost', 'x'))
+    expect(ProjectStore.getState().tracks[0].midiDevice).toBe('smc-pad')
+    ProjectStore.dispatch(SetTrackMidiDevice(trackId, null))
+    expect('midiDevice' in ProjectStore.getState().tracks[0]).toBe(false)
+    expect(ProjectStore.getState().version).toBe(7)
   })
 })
 

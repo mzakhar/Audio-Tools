@@ -10,7 +10,7 @@ import Sequencer from './sequencer.js'
 import Recorder from './recorder.js'
 import ProjectStore, { AddTrack, AddClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, SetTrackFlashAssets } from './store/ProjectStore.js'
 import RackEngine from './rack/rack-engine.js'
-import { routeChannel } from './midi/midi-routing.js'
+import { routeChannel, padsDefaultTrack } from './midi/midi-routing.js'
 import { holdReducer } from './midi/midi-hold.js'
 import { createTakeRecorder } from './midi/take-recorder.js'
 import { liveInstrumentFor, paletteAcceptsNote, kitAcceptsNote } from './midi/live-instrument.js'
@@ -84,7 +84,7 @@ import { applyKnob } from './pads/knob-roles.js'
 // ─── Per-type directory memory ────────────────────────────────────────────────
 const DIR_KEY_PROJECT = 'synth_lastProjectDir'
 const DIR_KEY_AUDIO   = 'synth_lastAudioDir'
-const MIDI_DEVICE_KEY = 'synth_midi_input'
+const MIDI_ENABLED_KEY = 'synth_midi_enabled'   // { [deviceKey]: boolean }; absent = on, except clock/thru ports
 
 // Same gate as webDiscovery(): the Access-protected https host has
 // /api/assistant, and Electron carries its own IPC transport (dawAssistant
@@ -145,7 +145,7 @@ function setLastDir(key, path) { if (path) localStorage.setItem(key, path) }
 const computerKeyTracks = new Map() // note → MIDI channel while held
 const _liveInstruments = new Map() // trackId → { sig, inst }
 let _packCatalog = []
-let _channelPrograms = null
+const _channelPrograms = new Map()   // deviceKey -> per-channel bank/program state
 let _holdState                        // sustain-pedal state, one shared object, keyed internally by channel
 // `${channel}:${pitch}` → trackId[]. A note-off must reach whatever played the
 // note-on: arming another track mid-hold would otherwise strand the voice.
@@ -968,7 +968,7 @@ function armedInstrument() {
 /** Rebuild the slot, knobs and pads — but only when the selection really moved. */
 function syncInstrumentUi() {
   const track = armedTrack()
-  const sig = JSON.stringify([track?.id ?? null, track?.midiChannel ?? null, track?.instrument ?? null])
+  const sig = JSON.stringify([track?.id ?? null, track?.midiChannel ?? null, track?.midiDevice ?? null, track?.instrument ?? null])
   if (sig === _slotSig) return
   _slotSig = sig
   renderInstrumentSlot()
@@ -992,6 +992,7 @@ function renderInstrumentSlot() {
     channelEl.textContent = !track ? 'new track on first note'
       : track.midiChannel == null ? 'omni'
       : 'ch ' + (track.midiChannel + 1)
+    if (track?.midiDevice) channelEl.textContent += ' · ' + track.midiDevice
   }
   const stateEl = document.getElementById('slot-state')
   if (stateEl) {
@@ -1065,6 +1066,21 @@ function initPads() {
 // The view and the loop player are shells; the pass/commit rules live in
 // pads/pads-session.js and the maths in pads/loop-record.js.
 let _padsIdSeq = 0
+
+/**
+ * Tracks a live MIDI event plays. A pad controller's pad notes go to the kit
+ * track unless a track is explicitly bound to that device; everything else is
+ * routeChannel (device filter included).
+ */
+function midiRouteIds(detail, midiTracks) {
+  const isPadNote = (detail.kind === 'note-on' || detail.kind === 'note-off') &&
+    SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel
+  if (isPadNote && !midiTracks.some(t => t.midiDevice === detail.deviceKey)) {
+    const kitId = padsDefaultTrack(midiTracks)
+    if (kitId) return [kitId]
+  }
+  return routeChannel(midiTracks, detail.channel, _midiTargetTrackId, detail.deviceKey)
+}
 
 /** The track the pads play: the armed kit track, else the first kit track, else a new one. */
 function padsTrack() {
@@ -1370,7 +1386,7 @@ function initPadsRouting() {
   })
   _controllerLearn = createControllerLearn({
     getDevice: () => _lastDevice ?? _midiInputName,
-    isConnected: () => MidiController.isGranted() && !!document.getElementById('midi-device-select')?.value,
+    isConnected: () => MidiController.isGranted() && MidiController.enabledInputs().length > 0,
     router: _padsRouter,
     profileFor: device => (SMC_PAD.match(device) ? SMC_PAD : null),
     onChange: device => _overrideCache.delete(device)
@@ -2258,27 +2274,35 @@ function initArrangeToolbar() {
 }
 
 // ─── MIDI ───────────────────────────────────────────────────────────────────
-function updateMidiDeviceSelect(inputs) {
-  const sel = document.getElementById('midi-device-select')
-  if (!sel) return
-  const current = sel.value
-  const saved = localStorage.getItem(MIDI_DEVICE_KEY)
-  while (sel.options.length > 1) sel.remove(1)
+const savedMidiEnabled = () => { try { return JSON.parse(localStorage.getItem(MIDI_ENABLED_KEY)) || {} } catch { return {} } }
+
+/** Every connected device group is a checkbox; every checked one is open at once. */
+function updateMidiDeviceList(inputs) {
+  const list = document.getElementById('midi-device-list')
+  if (!list) return
+  list.style.display = ''
+  list.replaceChildren()
   // One entry per physical device: a mirrored port would double every hit.
   const groups = groupInputs(inputs)
-  groups.forEach(({ primaryId, name }) => {
-    const opt = document.createElement('option')
-    opt.value = primaryId; opt.textContent = name
-    sel.appendChild(opt)
-  })
-  const primaryOf = id => groups.find(group => group.ids.includes(id))?.primaryId
-  const preferred = [current, saved].map(primaryOf).find(Boolean)
-    || groups.find(group => !/clock|thru/i.test(group.name || ''))?.primaryId
-    || groups[0]?.primaryId
-  sel.value = preferred || ''
-  MidiController.selectInput(sel.value)
+  const saved = savedMidiEnabled()
+  const enabledIds = []
+  for (const { key, name, primaryId } of groups) {
+    const on = saved[key] ?? !/clock|thru/i.test(name || '')
+    if (on) enabledIds.push(primaryId)
+    const label = document.createElement('label')
+    const box = document.createElement('input')
+    box.type = 'checkbox'; box.checked = on; box.dataset.key = key; box.dataset.id = primaryId
+    label.append(box, name)
+    list.appendChild(label)
+  }
+  if (!groups.length) {
+    const none = document.createElement('p')
+    none.className = 'dlg-note'; none.textContent = 'No MIDI devices connected.'
+    list.appendChild(none)
+  }
+  MidiController.setEnabledInputs(enabledIds)
   linkPads()
-  syncMidiToken(sel)
+  syncMidiToken()
 }
 
 // ─── SMC-PAD LEDs ─────────────────────────────────────────────────────────
@@ -2291,10 +2315,13 @@ let _padLink = null
 let _padPoll = null
 let _padKitId = null
 let _padOutputId = null
+let _padDeviceKey = null       // deviceKey of the linked SMC-PAD
 let _padSeq = 0                // only the latest refresh may set the note map
 
 function linkPads() {
-  const output = MidiController.selectedOutput()
+  // One SMC-PAD at a time is enough: the first enabled one.
+  const padKey = MidiController.enabledInputs().find(input => /SMC-PAD/i.test(input.name || ''))?.key
+  const output = padKey ? MidiController.outputFor(padKey) : null
   // statechange fires for every hot-plug; keep a live link to the same port.
   if (_padLink && output?.id === _padOutputId) return
   clearInterval(_padPoll)
@@ -2302,13 +2329,15 @@ function linkPads() {
   _padMirror = null
   _padLink = null
   _padKitId = null
+  _padDeviceKey = null
   MidiController.onSysex = null
   _padOutputId = null
-  if (!output || !/SMC-PAD/i.test(output.name || '')) return
+  if (!output) return
   _padOutputId = output.id
+  _padDeviceKey = padKey
   const link = createSmcPadLink({ send: bytes => output.send(bytes) })
   _padLink = link
-  MidiController.onSysex = bytes => link.onSysex(bytes)
+  MidiController.onSysex = (bytes, key) => { if (key === padKey) link.onSysex(bytes) }
   _padMirror = createLedMirror({
     link,
     colours: () => {
@@ -2346,20 +2375,20 @@ async function refreshPadLeds() {
   // Only a kit is laid out as 16 pads; anything else hears the device's own notes.
   // The mirror's current frame, so a refresh does not paint over a blink in progress.
   const map = kit ? await link.refresh(_padMirror?.snapshot() ?? padColours(kit)) : null
-  if (link === _padLink && seq === _padSeq) MidiController.setNoteMap(map)
+  if (link === _padLink && seq === _padSeq) MidiController.setNoteMap(_padDeviceKey, map)
 }
 
 /** The command bar shows one live MIDI token: a dot plus the device name. */
-function syncMidiToken(sel) {
-  const option = sel?.options?.[sel.selectedIndex]
-  _midiInputName = sel?.value ? (option?.textContent || 'MIDI') : null
+function syncMidiToken() {
+  const open = MidiController.enabledInputs()
+  _midiInputName = !open.length ? null : open.length === 1 ? (open[0].name || 'MIDI') : `${open.length} MIDI devices`
   renderCommands()
 }
 
 function initMidi() {
   const enableBtn  = document.getElementById('midi-enable-btn')
   const statusEl   = document.getElementById('midi-status')
-  const deviceSel  = document.getElementById('midi-device-select')
+  const deviceList = document.getElementById('midi-device-list')
 
   if (!enableBtn) return
 
@@ -2374,8 +2403,7 @@ function initMidi() {
       statusEl.classList.add('granted')
     }
     enableBtn.style.display = 'none'
-    if (deviceSel) deviceSel.style.display = ''
-    updateMidiDeviceSelect(inputs)
+    updateMidiDeviceList(inputs)
   }
 
   // Both are real gestures, and a resume needs one. Spinning the context up
@@ -2387,13 +2415,15 @@ function initMidi() {
   // previously-approved device so restarting the app cannot silently disable it.
   enableMidi()
 
-  deviceSel?.addEventListener('change', () => {
+  deviceList?.addEventListener('change', e => {
+    const box = e.target
+    if (!box?.dataset?.key) return
     ensureAudio()
-    MidiController.selectInput(deviceSel.value)
+    localStorage.setItem(MIDI_ENABLED_KEY, JSON.stringify({ ...savedMidiEnabled(), [box.dataset.key]: box.checked }))
+    MidiController.setEnabledInputs([...deviceList.querySelectorAll('input:checked')].map(input => input.dataset.id))
     _padsRouter?.resetKnobs()
     linkPads()
-    if (deviceSel.value) localStorage.setItem(MIDI_DEVICE_KEY, deviceSel.value)
-    syncMidiToken(deviceSel)
+    syncMidiToken()
   })
 
   // Route live MIDI note events → track instruments (routeChannel), falling
@@ -2415,11 +2445,13 @@ function initMidi() {
 
   function handleMidiEvent(detail) {
     if (detail.kind === 'program-change' || (detail.kind === 'cc' && (detail.controller === 0 || detail.controller === 32))) {
-      const result = applyChannelMidi(_channelPrograms, detail)
-      _channelPrograms = result.stateByChannel
+      // Bank/program state is per device: two controllers on channel 1 must not share it.
+      const dk = detail.deviceKey ?? ''
+      const result = applyChannelMidi(_channelPrograms.get(dk) ?? null, detail)
+      _channelPrograms.set(dk, result.stateByChannel)
       if (!result.change) return
       const state = ProjectStore.getState()
-      for (const trackId of routeChannel(state.tracks.filter(track => track.type === 'midi'), detail.channel, _midiTargetTrackId)) {
+      for (const trackId of routeChannel(state.tracks.filter(track => track.type === 'midi'), detail.channel, _midiTargetTrackId, detail.deviceKey)) {
         const track = state.tracks.find(candidate => candidate.id === trackId)
         if (track?.instrument?.type !== 'pack' || track.instrument.programFollow === 'pinned') continue
         const pack = packFor(track.instrument.packId, track.instrument.packVersion)
@@ -2466,10 +2498,10 @@ function initMidi() {
     }
     // Hot path: no store reads. Removed tracks are pruned by the store subscriber.
     const midiTracks = _hot.midiTracks
-    const routeKey = `${detail.channel}:${detail.pitch}`
+    const routeKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}`
     const ids = detail.kind === 'note-off'
-      ? (_soundingRoutes.get(routeKey) || routeChannel(midiTracks, detail.channel, _midiTargetTrackId))
-      : routeChannel(midiTracks, detail.channel, _midiTargetTrackId)
+      ? (_soundingRoutes.get(routeKey) || midiRouteIds(detail, midiTracks))
+      : midiRouteIds(detail, midiTracks)
     if (detail.kind === 'note-on') _soundingRoutes.set(routeKey, ids)
     else if (detail.kind === 'note-off') _soundingRoutes.delete(routeKey)
 
@@ -2527,7 +2559,7 @@ function initMidi() {
     // would send the next note-off to something already gone.
     if (detail.kind === 'cc' && (detail.controller === 120 || detail.controller === 123)) {
       for (const key of [..._soundingRoutes.keys()]) {
-        if (key.startsWith(`${detail.channel}:`)) _soundingRoutes.delete(key)
+        if (key.startsWith(`${detail.deviceKey ?? ''}:${detail.channel}:`)) _soundingRoutes.delete(key)
       }
     }
   }
@@ -2537,9 +2569,17 @@ function initMidi() {
     // Fires on connect, disconnect and port open alike. Only a device that
     // actually went away can be holding notes nothing can release — plugging
     // a second controller in mid-performance must not cut the first one off.
-    const selected = deviceSel?.value
-    if (selected && !e.detail.inputs.some(input => input.id === selected)) disposeLiveInstruments()
-    updateMidiDeviceSelect(e.detail.inputs)
+    const vanished = MidiController.enabledInputs().filter(open => !e.detail.inputs.some(input => input.id === open.id))
+    if (vanished.length) {
+      disposeLiveInstruments()
+      // Their pedal, program and sounding-note state would never be released.
+      for (const { key } of vanished) {
+        _channelPrograms.delete(key)
+        for (const k of [..._soundingRoutes.keys()]) if (k.startsWith(`${key}:`)) _soundingRoutes.delete(k)
+      }
+      _holdState = undefined
+    }
+    updateMidiDeviceList(e.detail.inputs)
   })
 
   // Selecting a MIDI track arms it
@@ -2744,6 +2784,7 @@ function boot() {
     packCatalog: () => _packCatalog,
     warmPack: (pack, patch) => warmPack(pack, patch).catch(() => {}),
     fm1Installed: () => _fm1.installed,
+    getMidiDevices: () => groupInputs(MidiController.getInputs()),
     fm1CatalogRows: () => _fm1.rows,
     fm1Store: fm1Store(),
     fm1Compat: hash => _fm1.compat.get(hash) ?? null,
