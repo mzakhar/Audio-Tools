@@ -420,17 +420,7 @@ const padPalette = {
 
 export { noteToFreq, applyADSR }
 
-const tr909Palette = {
-  name: '909 Rhythm Composer',
-  type: 'drum',
-  params: { reverb: 0.12 },
-  knobs: [],
-  selectors: [],
-  createVoice() { return { stop() {} } },
-  createDrumVoice() { return { stop() {} } },
-}
-
-const Palettes = { classic: classicPalette, fm: fmPalette, drum: drumPalette, tr909: tr909Palette, pad: padPalette }
+const Palettes = { classic: classicPalette, fm: fmPalette, drum: drumPalette, pad: padPalette }
 
 // paletteDefaults/paletteParamKeys/clampPaletteParam: the palette definition is
 // the schema. Params on an instrument are data now, these are the only doors

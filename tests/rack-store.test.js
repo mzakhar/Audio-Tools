@@ -29,7 +29,7 @@ describe('rack store', () => {
     it('defaults to an empty racks map at the current version', () => {
       expect(ProjectStore.getState().racks).toEqual({})
       expect(DEFAULT_STATE.version).toBe(CURRENT_VERSION)
-      expect(CURRENT_VERSION).toBe(7)
+      expect(CURRENT_VERSION).toBe(8)
     })
   })
 
@@ -224,12 +224,12 @@ describe('rack store', () => {
       expect(migrate({ bpm: 90 }).racks).toEqual({})
     })
 
-    it('leaves a v2 project\'s racks untouched, adding patterns and bumping version', () => {
+    it('leaves a v2 project\'s racks untouched, bumping version', () => {
       const v2 = { version: 2, racks: { 'rack-1': { id: 'rack-1', modules: [], cables: [] } } }
       const next = migrate(v2)
       expect(next.version).toBe(CURRENT_VERSION)
       expect(next.racks).toEqual(v2.racks)
-      expect(next.patterns).toEqual({})
+      expect(next.patterns).toBeUndefined()
     })
 
     it('does not mutate its input', () => {

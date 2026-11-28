@@ -16,7 +16,7 @@ const SHOTS = [
   ['arrange', `document.querySelector('[data-tool="arrange"]').click()`],
   ['arrange-mixer', `document.querySelector('[data-tool="arrange"]').click(); document.getElementById('mixer-toggle-btn').click()`],
   ['rack', `document.querySelector('[data-tool="rack"]').click()`],
-  ['tr909', `document.querySelector('[data-tool="tr909"]').click()`],
+  ['sequencer', `document.querySelector('[data-tool="sequencer"]').click()`],
   ['pads', `document.querySelector('[data-tool="pads"]').click()`],
   ['lesson', `document.querySelector('[data-tool="pads"]').click(); document.querySelector('.pads-lessons').click(); document.querySelector('[data-lesson="l3"]').click()`],
   ['browser-dialog', `document.querySelector('[data-tool="synth"]').click(); document.getElementById('instrument-browser-dialog').showModal()`],

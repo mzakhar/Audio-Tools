@@ -5,9 +5,7 @@ export const MAX_TRACKS = 32
 export const MAX_CLIPS = 32
 export const MAX_MODULES = 64
 export const MAX_CABLES = 64
-export const MAX_BARS = 8
 export const MAX_NAME = 64
-export const STEPS = 16
 export const MAX_PACKS = 8
 export const MAX_PATCHES = 64
 
@@ -81,7 +79,7 @@ const clampPackList = (list, drop) => drop(Array.isArray(list) ? list : [], MAX_
  * Every cap that drops something sets it.
  */
 export function buildDigest(state, { packs = [] } = {}) {
-  if (!plainObject(state)) return { bpm: 120, timeSignature: [4, 4], tracks: [], mixer: [], racks: [], patterns: [], packs: [], truncated: false }
+  if (!plainObject(state)) return { bpm: 120, timeSignature: [4, 4], tracks: [], mixer: [], racks: [], packs: [], truncated: false }
   let truncated = false
   const drop = (list, cap) => {
     const items = Array.isArray(list) ? list : []
@@ -130,32 +128,10 @@ export function buildDigest(state, { packs = [] } = {}) {
     })),
   }))
 
-  // 16 objects per lane costs an order of magnitude more tokens than the string
-  // a model reasons about better anyway.
-  const lane = steps => Array.from({ length: STEPS }, (_, i) => (Array.isArray(steps) && steps[i]?.on ? '1' : '0')).join('')
-
-  const patterns = Object.values(plainObject(state.patterns) ? state.patterns : {}).map(pattern => {
-    const bars = Array.isArray(pattern?.bars) ? pattern.bars : []
-    return {
-      id: text(pattern?.id),
-      name: text(pattern?.name),
-      barCount: bars.length,
-      currentBar: finite(pattern?.currentBar),
-      chain: (Array.isArray(pattern?.chain) ? pattern.chain : []).slice(0, 64).map(finite),
-      bars: drop(bars, MAX_BARS).map(bar => ({
-        lastStep: finite(bar?.lastStep),
-        scale: text(bar?.scale, 16),
-        lanes: Object.fromEntries(Object.entries(plainObject(bar?.lanes) ? bar.lanes : {})
-          .filter(([id]) => !UNSAFE_KEYS.has(id) && id.length <= MAX_NAME)
-          .map(([id, steps]) => [id, lane(steps)])),
-      })),
-    }
-  })
-
   return {
     bpm: finite(state.bpm),
     timeSignature: Array.isArray(state.timeSignature) ? state.timeSignature.slice(0, 2).map(finite) : [4, 4],
-    tracks, mixer, racks, patterns, packs: packList(packs, drop), truncated,
+    tracks, mixer, racks, packs: packList(packs, drop), truncated,
   }
 }
 
@@ -168,7 +144,7 @@ export function buildDigest(state, { packs = [] } = {}) {
  * every entry from a fixed whitelist of fields.
  */
 export function clampDigest(digest) {
-  const empty = { bpm: 120, timeSignature: [4, 4], tracks: [], mixer: [], racks: [], patterns: [], packs: [], truncated: false }
+  const empty = { bpm: 120, timeSignature: [4, 4], tracks: [], mixer: [], racks: [], packs: [], truncated: false }
   if (!plainObject(digest)) return empty
   let truncated = false
   const drop = (list, cap) => {
@@ -218,27 +194,9 @@ export function clampDigest(digest) {
     }
   })
 
-  const patterns = (Array.isArray(digest.patterns) ? digest.patterns : []).map(pattern => {
-    if (!plainObject(pattern)) pattern = {}
-    return {
-      id: text(pattern.id),
-      name: text(pattern.name),
-      barCount: finite(pattern.barCount),
-      currentBar: finite(pattern.currentBar),
-      chain: (Array.isArray(pattern.chain) ? pattern.chain : []).slice(0, 64).map(finite),
-      bars: drop(pattern.bars, MAX_BARS).map(bar => plainObject(bar) ? {
-        lastStep: finite(bar.lastStep),
-        scale: text(bar.scale, 16),
-        lanes: Object.fromEntries(Object.entries(plainObject(bar.lanes) ? bar.lanes : {})
-          .filter(([id]) => !UNSAFE_KEYS.has(id) && id.length <= MAX_NAME)
-          .map(([id, steps]) => [id, typeof steps === 'string' ? steps.replace(/[^01]/g, '0').padEnd(STEPS, '0').slice(0, STEPS) : '0'.repeat(STEPS)])),
-      } : { lastStep: 0, scale: '', lanes: {} }),
-    }
-  })
-
   return {
     bpm: finite(digest.bpm),
     timeSignature: Array.isArray(digest.timeSignature) ? digest.timeSignature.slice(0, 2).map(finite) : [4, 4],
-    tracks, mixer, racks, patterns, packs: clampPackList(digest.packs, drop), truncated,
+    tracks, mixer, racks, packs: clampPackList(digest.packs, drop), truncated,
   }
 }

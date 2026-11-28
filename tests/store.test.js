@@ -22,7 +22,7 @@ describe('ProjectStore', () => {
       expect(state).toHaveProperty('bpm')
       expect(state).toHaveProperty('tracks')
       expect(state).toHaveProperty('mixer')
-      expect(state).toHaveProperty('patterns')
+      expect(state).not.toHaveProperty('patterns')
     })
 
     it('has default BPM of 120', () => {

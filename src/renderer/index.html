@@ -23,9 +23,9 @@
         <span class="tool-icon" aria-hidden="true">⌘</span>
         <span class="tool-label">RACK</span>
       </button>
-      <button class="tool-btn" data-tool="tr909" title="909 Rhythm Composer (F4)" aria-pressed="false">
+      <button class="tool-btn" data-tool="sequencer" title="Sequencer (F4)" aria-pressed="false">
         <span class="tool-icon" aria-hidden="true">◉</span>
-        <span class="tool-label">909</span>
+        <span class="tool-label">SEQ</span>
       </button>
       <button class="tool-btn" data-tool="pads" title="Pads (F5)" aria-pressed="false">
         <span class="tool-icon" aria-hidden="true">▣</span>
@@ -60,7 +60,7 @@
       <div id="mixer-bar" role="region" aria-label="Mixer"></div>
     </div>
     <section id="rack-view" aria-label="Modular rack" style="display:none"></section>
-    <section id="tr909-view" aria-label="909 rhythm composer"></section>
+    <section id="sequencer-view" aria-label="Step sequencer"></section>
     <section id="pads-view" aria-label="Pads"></section>
   <div id="app">
 
@@ -94,16 +94,6 @@
       </div>
       <div id="drum-hint" aria-hidden="true">
         Pads — <kbd>1</kbd>…<kbd>8</kbd> trigger the current bank
-      </div>
-    </section>
-
-    <section id="sequencer-section" aria-label="Step sequencer">
-      <div id="seq-tracks"></div>
-      <div id="sequencer-controls">
-        <div class="transport" role="toolbar" aria-label="Transport">
-          <button id="clear-btn" class="transport-btn clear">✕ Clear</button>
-          <button id="add-track-btn" class="transport-btn">+ Track</button>
-        </div>
       </div>
     </section>
 

@@ -2,7 +2,7 @@
  * Tests for MIDI note commands in ProjectStore.
  */
 import { describe, it, expect, beforeEach } from 'vitest'
-import ProjectStore, {
+import ProjectStore, { CURRENT_VERSION,
   AddTrack, AddClip,
   AddMidiNote, RemoveMidiNote, MoveMidiNote, ResizeMidiNote, SetMidiNoteVelocity,
   SetTrackMidiChannel, SetTrackMidiDevice, SetTrackInstrument, SetTrackInstrumentProgram, AddRack, RemoveRack
@@ -136,7 +136,7 @@ describe('SetTrackMidiChannel', () => {
 })
 
 describe('SetTrackMidiDevice', () => {
-  it('sets, clears, and no-ops for unknown tracks; version stays 7', () => {
+  it('sets, clears, and no-ops for unknown tracks; no schema bump', () => {
     ProjectStore.dispatch(AddTrack('midi', 'MIDI'))
     const trackId = ProjectStore.getState().tracks[0].id
     ProjectStore.dispatch(SetTrackMidiDevice(trackId, 'smc-pad'))
@@ -145,7 +145,7 @@ describe('SetTrackMidiDevice', () => {
     expect(ProjectStore.getState().tracks[0].midiDevice).toBe('smc-pad')
     ProjectStore.dispatch(SetTrackMidiDevice(trackId, null))
     expect('midiDevice' in ProjectStore.getState().tracks[0]).toBe(false)
-    expect(ProjectStore.getState().version).toBe(7)
+    expect(ProjectStore.getState().version).toBe(CURRENT_VERSION)
   })
 })
 

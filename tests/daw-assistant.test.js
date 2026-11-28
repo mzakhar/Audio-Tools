@@ -3,9 +3,6 @@ import { buildDigest, clampDigest, MAX_TRACKS, MAX_CLIPS } from '../src/shared/d
 import { validatePlanShape, validatePlan, describeAction, planToCommands, ALLOWLIST } from '../src/shared/daw-assistant/plan.js'
 import ProjectStore, { AddTrack, AddEffect, SetBpm } from '../src/renderer/js/store/ProjectStore.js'
 
-const step = on => ({ on, velocity: 0.85, accent: false, flam: false })
-const lane = pattern => [...pattern].map(char => step(char === '1'))
-
 const state = () => ({
   bpm: 120,
   timeSignature: [4, 4],
@@ -17,12 +14,6 @@ const state = () => ({
   }],
   mixer: { channels: [{ id: 'channel-1', trackId: 'track-1', volume: 0.8, pan: 0, mute: false, solo: false, sends: {} }], master: { volume: 0.85 } },
   buses: [{ id: 'reverb', name: 'Reverb', returnLevel: 0.8, params: {} }],
-  patterns: {
-    'pattern-1': {
-      id: 'pattern-1', name: '909', currentBar: 0, chain: [0],
-      bars: [{ id: 'bar-1', scale: '1/16', lastStep: 16, lanes: { kick: lane('1000100010001000'), snare: lane('0000100000001000') } }],
-    },
-  },
   racks: {
     'rack-1': {
       id: 'rack-1', name: 'Rack 1', rails: 2, railHp: 104,
@@ -55,12 +46,12 @@ describe('daw assistant digest', () => {
     expect(digest.truncated).toBe(true)
   })
 
-  it('reduces notes to a count and step lanes to a 16-character string', () => {
+  it('reduces notes to a count', () => {
     const digest = buildDigest(state())
     expect(digest.truncated).toBe(false)
     expect(digest.tracks[0].clips[0]).toEqual({ id: 'clip-1', startBeat: 0, duration: 4, noteCount: 1 })
     expect(digest.tracks[0].clips[0].notes).toBeUndefined()
-    expect(digest.patterns[0].bars[0].lanes.kick).toBe('1000100010001000')
+    expect(digest.patterns).toBeUndefined()
     expect(digest.racks[0].cables[0]).toEqual({ id: 'cable-1', from: { moduleId: 'mod-1', port: 'out' }, to: { moduleId: 'mod-2', port: 'in' } })
   })
 
@@ -102,7 +93,7 @@ describe('clampDigest', () => {
   })
 
   it('returns a minimal valid digest for non-object input', () => {
-    const empty = { bpm: 120, timeSignature: [4, 4], tracks: [], mixer: [], racks: [], patterns: [], packs: [], truncated: false }
+    const empty = { bpm: 120, timeSignature: [4, 4], tracks: [], mixer: [], racks: [], packs: [], truncated: false }
     expect(clampDigest('not a digest')).toEqual(empty)
     expect(clampDigest(null)).toEqual(empty)
     expect(clampDigest([1, 2, 3])).toEqual(empty)
@@ -182,7 +173,7 @@ describe('daw assistant live validation', () => {
     const result = validatePlan(plan(
       { action: 'SetBpm', args: { bpm: 128 } },
       { action: 'SetMixerParam', args: { channelId: 'channel-1', param: 'volume', value: 0.6 } },
-      { action: 'SetPatternStep', args: { patternId: 'pattern-1', barIndex: 0, instrumentId: 'kick', stepIndex: 4, patch: { on: true } } },
+      { action: 'AddMidiNote', args: { trackId: 'track-1', clipId: 'clip-1', note: { pitch: 38, startBeat: 1, duration: 0.25, velocity: 0.8 } } },
     ), state())
     expect(result.ok).toBe(true)
   })
@@ -277,9 +268,6 @@ describe('daw assistant live validation', () => {
       [{ action: 'SetSendLevel', args: { channelId: 'channel-1', busId: 'chorus', level: 0.3 } }, /bus not found/],
       [{ action: 'RemoveEffect', args: { trackId: 'track-1', effectId: 'effect-9' } }, /effect not found/],
       [{ action: 'Disconnect', args: { rackId: 'rack-1', cableId: 'cable-9' } }, /cable not found/],
-      [{ action: 'ClearBar', args: { patternId: 'pattern-9', barIndex: 0 } }, /pattern not found/],
-      [{ action: 'ClearBar', args: { patternId: 'pattern-1', barIndex: 3 } }, /bar not found/],
-      [{ action: 'SetPatternStep', args: { patternId: 'pattern-1', barIndex: 0, instrumentId: 'cowbell', stepIndex: 0, patch: { on: true } } }, /instrument not in this bar/],
     ]
     for (const [action, message] of cases) {
       const result = validatePlan(plan(action), state())
@@ -575,5 +563,14 @@ describe('ProjectStore.dispatchBatch', () => {
     expect(ProjectStore.getUndoStackSize()).toBe(0)
     expect(ProjectStore.canRedo()).toBe(false)
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('909 pattern actions are retired', () => {
+  it('refuses them at the shape check', () => {
+    for (const action of ['SetPatternStep', 'SetBarParam', 'ClearBar', 'AddBar', 'SetChain']) {
+      expect(ALLOWLIST).not.toContain(action)
+      expect(validatePlanShape(plan({ action, args: { patternId: 'pattern-1', barIndex: 0 } })).ok).toBe(false)
+    }
   })
 })

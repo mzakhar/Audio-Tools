@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     globals: true,
-    environment: 'jsdom',      // provides DOM APIs (needed for Keyboard, Sequencer playhead)
+    environment: 'jsdom',      // provides DOM APIs (needed for Keyboard and the views)
     environmentOptions: {
       jsdom: {
         url: 'http://localhost'
@@ -12,7 +12,7 @@ export default defineConfig({
     include: ['tests/**/*.test.js'],
     coverage: {
       include: [
-        'src/renderer/js/sequencer.js',
+        'src/renderer/js/sequencer/step-grid.js',
         'src/renderer/js/store/ProjectStore.js',
         'src/renderer/js/io/FileAdapter.js',
       ],

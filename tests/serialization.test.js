@@ -135,8 +135,8 @@ describe('Serialization', () => {
       expect(DEFAULT_STATE).toHaveProperty('mixer')
     })
 
-    it('DEFAULT_STATE has patterns field', () => {
-      expect(DEFAULT_STATE).toHaveProperty('patterns')
+    it('DEFAULT_STATE has no patterns field (retired in v8)', () => {
+      expect(DEFAULT_STATE).not.toHaveProperty('patterns')
     })
 
     it('DEFAULT_STATE timeSignature is an array', () => {

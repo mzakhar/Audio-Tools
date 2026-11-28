@@ -16,7 +16,6 @@ import ProjectStore, {
   SetMidiClipNotes, AddMidiNote, RemoveMidiNote,
   SetMixerParam, SetSendLevel,
   AddEffect, RemoveEffect, SetEffectParam,
-  SetPatternStep, SetBarParam, ClearBar, AddBar, SetChain,
   AddModule, RemoveModule, MoveModule, SetModuleParam, SetAttenuverter, SetModuleBypass, Connect, Disconnect,
   SetInstrumentParam, SetTrackInstrumentProgram, SavePreset,
 } from '../store/ProjectStore.js'
@@ -38,7 +37,6 @@ const FACTORIES = {
   SetMidiClipNotes, AddMidiNote, RemoveMidiNote,
   SetMixerParam, SetSendLevel,
   AddEffect, RemoveEffect, SetEffectParam,
-  SetPatternStep, SetBarParam, ClearBar, AddBar, SetChain,
   AddModule, RemoveModule, MoveModule, SetModuleParam, SetAttenuverter, SetModuleBypass, Connect, Disconnect,
   SetInstrumentParam, SetTrackInstrumentProgram, SavePreset,
 }

@@ -1,12 +1,11 @@
 /**
  * app.js
- * Entry point. Wires AudioEngine, Palettes, Keyboard, and Sequencer together.
+ * Entry point. Wires AudioEngine, Palettes, Keyboard, and the views together.
  * Handles palette switching, knob panel, and transport controls.
  */
 import AudioEngine from './audio-engine.js'
 import Palettes, { paletteDefaults } from './palettes.js'
 import Keyboard from './keyboard.js'
-import Sequencer from './sequencer.js'
 import Recorder from './recorder.js'
 import ProjectStore, { AddTrack, AddClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, SetTrackFlashAssets } from './store/ProjectStore.js'
 import RackEngine from './rack/rack-engine.js'
@@ -43,7 +42,8 @@ import { padOf } from './pads/profile.js'
 import { SMC_PAD } from './pads/profiles/smc-pad.js'
 import { shapeHit } from './pads/hit-shape.js'
 import { PianoRoll } from './components/piano-roll.js'
-import { Tr909View } from './components/tr909-view.js'
+import { SequencerView } from './components/sequencer-view.js'
+import { gridClipOf, playableNotes } from './sequencer/step-grid.js'
 import { PadsView, PAD_KEY_ROWS } from './components/pads-view.js'
 import { RackView } from './components/rack-view.js'
 import { InstrumentBrowser } from './components/instrument-browser.js'
@@ -340,7 +340,7 @@ async function exportWavOrDownload(bytes, name) {
   return name
 }
 
-// Transport — mode-aware: drives Sequencer in synth mode, TimelinePlayer in arrange mode. An FM-1
+// Transport — mode-aware: TimelinePlayer in arrange, the Pads loop in pads, else the Sequencer loop. An FM-1
 // recording owns the transport: Play is ignored (checked again after every await, a recording may
 // have started meanwhile), Stop is the record dialog's Stop. In arrange, resolves with the audible
 // start time TimelinePlayer.play() returns (the MIDI take's anchor). An open MIDI take owns it too.
@@ -359,7 +359,7 @@ async function transportPlay() {
   } else if (_currentMode === 'pads') {
     startPadsLoop()
   } else {
-    Sequencer.play()
+    startSeqLoop()
   }
   syncTransportPressed()
 }
@@ -372,7 +372,7 @@ function transportStop() {
   } else if (_currentMode === 'pads') {
     stopPadsLoop()
   } else {
-    Sequencer.stop()
+    stopSeqLoop()
   }
   syncTransportPressed()
 }
@@ -521,9 +521,11 @@ function packState(instrument) {
 }
 
 function addMidiTrack(name = 'MIDI', instrument) {
-  ProjectStore.dispatch(AddTrack('midi', name))
+  const trackId = `seq-track-${Date.now().toString(36)}-${++_seqIdSeq}`
+  const add = AddTrack('midi', name, { trackId })
+  if (instrument) ProjectStore.dispatchBatch([add, SetTrackInstrument(trackId, instrument)], 'Add MIDI track')
+  else ProjectStore.dispatch(add)
   const track = ProjectStore.getState().tracks.at(-1)
-  if (track && instrument) ProjectStore.dispatch(SetTrackInstrument(track.id, instrument))
   if (track) _midiTargetTrackId = track.id
   refreshHot()
   syncMixerStrips(ProjectStore.getState())
@@ -618,12 +620,13 @@ function prewarmArmed() {
   }
 }
 
-// ─── Step sequencer voice ──────────────────────────────────────────────────
-// Sequencer rows carry a note and nothing else; the sound is whatever the slot
-// holds. Scheduling stays in the timeline's note contract so the sequencer and
-// the arrangement cannot drift apart.
+// ─── Sequencer (F4) ────────────────────────────────────────────────────────
+// The grid edits the armed track's pattern clip (sequencer/step-grid.js); a
+// loop player plays it. Notes go through the timeline's scheduled-note
+// contract, so the sequencer and the arrangement cannot drift apart.
 const SEQ_GATE = 0.18        // seconds a step sounds for
 let _seqPlayer = null        // { sig, play, packInstruments }
+let _seqIdSeq = 0
 
 function disposeSeqPlayer() {
   for (const instance of _seqPlayer?.packInstruments || []) {
@@ -632,41 +635,75 @@ function disposeSeqPlayer() {
   _seqPlayer = null
 }
 
-function sequencerPlayNote(note, velocity, time) {
+// ponytail: notes are sent at their audio time with no FM-1 lead (the old step
+// sequencer had one); add a lead to createLoopPlayer if FM-1 patterns land late.
+function sequencerPlayNote(note, velocity, time, duration) {
   const ctx = AudioEngine.getContext()
-  if (!ctx) return
-  const track = armedTrack()
-  const instrument = armedInstrument()
-  const sig = JSON.stringify([instrument ?? null, track?.mixerChannelId ?? null])
+  const track = _hot.byId.get(_hot.armedId)
+  if (!ctx || !track) return
+  const sig = _hot.sigs.get(track.id)
   if (_seqPlayer && _seqPlayer.sig !== sig) disposeSeqPlayer()
   if (!_seqPlayer) {
-    const output = MixerEngine.getOutput(track?.mixerChannelId) || AudioEngine.getMasterInput()
+    const output = MixerEngine.getOutput(track.mixerChannelId) || AudioEngine.getMasterInput()
     const packInstruments = []
-    const play = scheduledInstrumentFor({ instrument }, {
+    const play = scheduledInstrumentFor(track, {
       palettes: Palettes,
       ctx,
       output,
       rackHandles: [_rackView?.getEngineHandle()].filter(Boolean),
+      kits: _hot.kits,
       packFor,
       sampleStoreFor,
       packInstruments,
       fm1Sessions: fm1Sessions(),
-      trackId: track?.id
+      trackId: track.id
     })
     if (!play) return
     _seqPlayer = { sig, play, packInstruments }
   }
-  _seqPlayer.play({ pitch: note, velocity }, time, time + SEQ_GATE)
+  try { _seqPlayer.play({ pitch: note, velocity }, time, time + (track.instrument?.type === 'kit' ? SEQ_GATE : duration ?? SEQ_GATE)) } catch (err) {}
 }
 
-/** How far ahead the step sequencer must send notes: an FM-1 device's lead plus timer slack, else 0. */
-function sequencerLead() {
-  const track = armedTrack()
-  const instrument = armedInstrument()
-  if (instrument?.type !== 'fm1' || !track) return 0
-  const output = MixerEngine.getOutput(track.mixerChannelId) || AudioEngine.getMasterInput()
-  const session = fm1Sessions()?.acquire(track.id, fm1Descriptor(instrument), output)
-  return session ? session.leadSec + 0.03 : 0
+const seqClip = () => gridClipOf(_hot.byId.get(_hot.armedId))
+
+function startSeqLoop() {
+  if (!_seqLoop || _seqLoop.isPlaying()) return
+  _seqLoop.start()
+  _seqView?.setPlaying(true)
+}
+
+function stopSeqLoop() {
+  _seqLoop?.stop()
+  _seqPlayer?.play.panic?.()
+  disposeSeqPlayer()
+  _seqView?.setPlaying(false)
+}
+
+function initSequencerView() {
+  _seqLoop = createLoopPlayer({
+    getContext: () => AudioEngine.getContext(),
+    bpm: () => _hot.bpm,
+    beatsPerBar: () => _hot.beatsPerBar,
+    loopBeats: () => seqClip()?.duration ?? 0,
+    notes: () => { const clip = seqClip(); return clip ? playableNotes(clip.notes, clip.duration) : [] },
+    playHit: sequencerPlayNote,
+    playClick: () => {},
+    metronome: () => false
+  })
+  const container = document.getElementById('sequencer-view')
+  if (!container) return
+  _seqView = new SequencerView(container, {
+    getTrack: () => _hot.byId.get(_hot.armedId) ?? null,
+    getTracks: () => _hot.midiTracks,
+    selectTrack: id => { _midiTargetTrackId = id; refreshHot(); syncInstrumentUi() },
+    getKit: track => kitFor(track?.instrument?.kitId ?? DEFAULT_KIT_ID, _hot.kits),
+    getBeat: () => (_seqLoop.isPlaying() ? _seqLoop.currentBeat() : null),
+    beatsPerBar: () => _hot.beatsPerBar,
+    defaultBars: () => _hot.pads.loopBars,
+    newId: () => `seq-${Date.now().toString(36)}-${++_seqIdSeq}`,
+    audition: async (pitch, velocity) => { await ensureAudio(); const ctx = AudioEngine.getContext(); if (ctx) sequencerPlayNote(pitch, velocity, ctx.currentTime) },
+    addTrack: kind => (kind === 'kit' ? addMidiTrack('Drums', { type: 'kit', kitId: DEFAULT_KIT_ID }) : addMidiTrack())
+  })
 }
 
 /**
@@ -744,7 +781,8 @@ function disposeLiveInstruments() {
 
 let _arrangementView = null
 let _pianoRoll = null
-let _tr909View = null
+let _seqView = null
+let _seqLoop = null
 let _padsView = null
 let _loopPlayer = null
 let _padsSession = null
@@ -766,7 +804,7 @@ let _instrumentSettings = null
 let _libraryDialog = null
 let _assistantDialog = null
 let _mixerStrips = new Map()  // channelId → MixerStrip
-let _currentMode = 'synth'    // 'synth' | 'arrange' | 'rack' | 'tr909' | 'pads'
+let _currentMode = 'synth'    // 'synth' | 'arrange' | 'rack' | 'sequencer' | 'pads'
 let _selectedArrangeTrackId = null
 let _rafId = null
 let _midiTargetTrackId = null  // the armed track: routing target for notes on unclaimed channels
@@ -1018,16 +1056,14 @@ function initInstrumentSlot() {
   })
 }
 
-// The 909 owns its own Bar/Chain transport, so the shared Play is meaningless
-// while it is on screen. It is a view now, not a palette, so exactly one
-// variable decides: Play belongs to whichever view is active.
+// Play belongs to whichever view is active; every view has an engine behind it.
 function updateGlobalPlayAvailability() {
   // `disabled` is set by renderCommands from commandItems().play.enabled; only
   // the explanation is local.
   renderCommands()
   const btn = document.getElementById('global-play-btn')
   if (!btn) return
-  btn.title = _currentMode === 'tr909' ? '909 uses its own Bar/Chain transport' : 'Play (Space)'
+  btn.title = 'Play (Space)'
 }
 
 // ─── Pads ──────────────────────────────────────────────────────────────────
@@ -1520,12 +1556,10 @@ function initLessons() {
   })
 }
 
-// The number row triggers pads on the synth view and 909 voices on the 909
-// view. Registered per context in initShortcuts() — as raw document listeners
-// they also fired while a modal dialog had focus.
+// The number row triggers pads on the synth view. Registered per context in
+// initShortcuts() — as raw document listeners they also fired while a modal
+// dialog had focus.
 const PAD_KEYS = padBank('A').map(pad => pad.key)
-const NUMBER_ROW = ['1','2','3','4','5','6','7','8','9','0','-']
-const TR909_VOICES = ['bd','sd','lt','mt','ht','rs','cp','ch','oh','cr','rd']
 
 // ─── Knob panel ────────────────────────────────────────────────────────────
 // Follows the armed instrument. A pack shows only what is really wired — no
@@ -1734,12 +1768,10 @@ function initCommandBar() {
     const bpm = parseInt(e.target.value) || 120
     if (!setBpm(bpm)) e.target.value = ProjectStore.getState().bpm
   })
-  // Store is the source of truth; push into Sequencer's copy and keep the
-  // input in sync (e.g. after project open).
+  // Store is the source of truth; keep the input in sync (e.g. after project open).
   ProjectStore.subscribe(() => {
     const bpm = ProjectStore.getState().bpm
     if (bpmEl) bpmEl.value = bpm
-    Sequencer.setBPM(bpm)
     if (_projectOpen && !_projectDirty) { _projectDirty = true; renderCommands() }
   })
 
@@ -1791,17 +1823,6 @@ document.addEventListener('note-off', (e) => {
   computerKeyTracks.delete(note)
   document.dispatchEvent(new CustomEvent('midi-event', { detail: { kind: 'note-off', channel, pitch: note } }))
 })
-
-// ─── Transport buttons ──────────────────────────────────────────────────────
-function initTransport() {
-  document.getElementById('clear-btn')?.addEventListener('click', () => {
-    Sequencer.clear()
-  })
-  document.getElementById('add-track-btn')?.addEventListener('click', () => {
-    ensureAudio()
-    Sequencer.addTrack()
-  })
-}
 
 // ─── Recorder ───────────────────────────────────────────────────────────────
 function pad(n) { return String(n).padStart(2, '0') }
@@ -1950,9 +1971,9 @@ function discardMidiTake() {
 }
 
 // ─── Mode switching ──────────────────────────────────────────────────────────
-// The number row means pads on the synth view and voices on the 909's; 'synth' and 'arrange'
-// also let the PC keys play the piano (keyboard.js). Rack keeps 'global': no keyboard there.
-const shortcutContext = mode => ['synth', 'tr909', 'pads', 'arrange'].includes(mode) ? mode : 'global'
+// The number row means pads on the synth view; 'synth' and 'arrange' also let the PC keys play
+// the piano (keyboard.js). Rack and Sequencer keep 'global': no keyboard there.
+const shortcutContext = mode => ['synth', 'pads', 'arrange'].includes(mode) ? mode : 'global'
 
 function switchMode(mode) {
   if (mode !== 'arrange' && midiTakeOpen()) stopMidiTake()   // a take is an Arrange thing
@@ -1971,11 +1992,14 @@ function switchMode(mode) {
     btn.classList.toggle('active', isActive)
     btn.setAttribute('aria-pressed', isActive ? 'true' : 'false')
   })
-  if (mode !== 'tr909') _tr909View?.stop()
   if (mode !== 'pads') closeDialog('lesson-dialog')   // its close handler stops the lesson
+  // One transport at a time. The Sequencer loop keeps running across synth/rack/sequencer
+  // (knobs on the synth page shape a running pattern); arrange and pads own their own.
   if (mode !== 'pads' && (_loopPlayer?.isPlaying() || _padsSession?.hasPass())) stopPadsLoop()
-  else Sequencer.stop()   // one transport at a time
+  if (mode === 'arrange' || mode === 'pads') stopSeqLoop()
   _padsView?.setActive(mode === 'pads')
+  _seqView?.setPlaying(!!_seqLoop?.isPlaying())
+  _seqView?.setActive(mode === 'sequencer')
   syncTransportPressed()
   if (mode === 'arrange') {
     // The rack is a sibling of #arrange-view, both flex: 1 — leaving it visible
@@ -2064,6 +2088,7 @@ function initProjectCommands() {
     disposeLiveInstruments()
     disposeFm1()
     resetPadsForNewProject()
+    stopSeqLoop()
     ProjectStore.reset()
     AudioStore.reset()
     AudioStore.setProjectDir(handle)
@@ -2093,6 +2118,7 @@ function initProjectCommands() {
     disposeLiveInstruments()
     disposeFm1()
     resetPadsForNewProject()
+    stopSeqLoop()
     // folder first: the load notification prewarms the armed FM-1 track, which reads its saved state from it
     AudioStore.reset()
     AudioStore.setProjectDir(handle)
@@ -2692,7 +2718,7 @@ function initPianoRoll() {
 /** True while either transport is actually running — never a shadow copy. */
 function isTransportPlaying() {
   if (_currentMode === 'pads') return !!_loopPlayer?.isPlaying()
-  return _currentMode === 'arrange' ? TimelinePlayer.isPlaying() : Sequencer.isPlaying()
+  return _currentMode === 'arrange' ? TimelinePlayer.isPlaying() : !!_seqLoop?.isPlaying()
 }
 
 /** Play's pressed state is derived, so a disabled button cannot desync it. */
@@ -2726,16 +2752,11 @@ function initShortcuts() {
   ShortcutManager.register({ key: 'i', ctrl: true },              () => runCommand('instrument-browser'))
   ShortcutManager.register({ key: 'm', ctrl: true, shift: true }, () => { if (!modalOpen()) runCommand('mixer') })
 
-  // Number row: pads on the synth view, 909 voices on the 909 view. Bound to
-  // a context so a modal dialog never swallows them.
+  // Number row: pads on the synth view. Bound to a context so a modal dialog
+  // never swallows them.
   PAD_KEYS.forEach((key, idx) => {
     ShortcutManager.register({ key, context: 'synth' }, (e) => {
       if (!e.repeat) _padGrid?.trigger(idx + 1)
-    })
-  })
-  NUMBER_ROW.forEach((key, idx) => {
-    ShortcutManager.register({ key, context: 'tr909' }, (e) => {
-      if (!e.repeat) _tr909View?.trigger(TR909_VOICES[idx], 0.9)
     })
   })
   // Pads view: letter/number keys in the hardware's 4x4 shape (pad 1 bottom-left).
@@ -2749,7 +2770,7 @@ function initShortcuts() {
 
   // Mode switching. Blocked behind a modal: switchMode() rewrites the shortcut
   // context, which the dialog would then restore on top of when it closes.
-  for (const [key, mode] of [['f1', 'synth'], ['f2', 'arrange'], ['f3', 'rack'], ['f4', 'tr909'], ['f5', 'pads']]) {
+  for (const [key, mode] of [['f1', 'synth'], ['f2', 'arrange'], ['f3', 'rack'], ['f4', 'sequencer'], ['f5', 'pads']]) {
     ShortcutManager.register({ key }, () => { if (!modalOpen()) switchMode(mode) })
   }
 
@@ -2786,15 +2807,12 @@ function boot() {
   applyTheme(savedTheme())
   Keyboard.render('keyboard')
   initPads()
-  Sequencer.init('seq-tracks', { playNote: sequencerPlayNote, lead: sequencerLead, onStop: () => _seqPlayer?.play.panic?.() })
-  const tr909Container = document.getElementById('tr909-view')
-  if (tr909Container) _tr909View = new Tr909View(tr909Container, { ensureAudio })
   initPadsView()
+  initSequencerView()
 
   renderInstrumentSlot()
   renderKnobPanel()
   initCommandBar()
-  initTransport()
   initInstrumentSlot()
   initRecorder()
 
@@ -2835,8 +2853,7 @@ function boot() {
   _instrumentBrowser = new InstrumentBrowser({
     store: ProjectStore,
     packCatalog: () => _packCatalog,
-    // tr909 is the 909 editor's own transport, not a playable voice.
-    palettes: () => Object.fromEntries(Object.entries(Palettes).filter(([key]) => key !== 'tr909')),
+    palettes: () => Palettes,
     racks: () => ProjectStore.getState().racks,
     presets: () => ProjectStore.getState().presets || [],
     fm1Rows: () => _fm1.installed,
@@ -2893,6 +2910,7 @@ function boot() {
     pruneFm1(state)   // before refreshHot/prewarm, which may acquire the replacement device
     const prevPads = _hot.pads
     refreshHot(state)
+    _seqView?.refresh()   // after refreshHot: the view reads the _hot snapshot
     _fm1.dialog?.refresh()   // track gone or no longer FM-1 -> close; new device -> re-bind
     if (_fm1Rec?.dialog?.isOpen()) _fm1Rec.dialog.refresh()   // FM-1 tracks added/renamed/removed
     if (_lessons?.active() && prevPads !== _hot.pads) _lessons.padsChanged(prevPads, _hot.pads, _loopPlayer?.isPlaying() ? _loopPlayer.currentBeat() : -1)

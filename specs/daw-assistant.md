@@ -250,7 +250,7 @@ the promise in its summary. So a creating action may **name** what it makes:
 | Notes | `SetMidiClipNotes`, `AddMidiNote`, `RemoveMidiNote` |
 | Mixer | `SetMixerParam`, `SetSendLevel` |
 | Effects | `AddEffect`, `RemoveEffect`, `SetEffectParam` |
-| Pattern (909) | `SetPatternStep`, `SetBarParam`, `ClearBar`, `AddBar`, `SetChain` |
+| Pattern (909) | retired with schema v8 — patterns are MIDI clips; use `AddMidiNote` / `SetMidiClipNotes` |
 | Rack | `AddModule`, `RemoveModule`, `MoveModule`, `SetModuleParam`, `SetAttenuverter`, `SetModuleBypass`, `Connect`, `Disconnect` |
 | Presets | `SavePreset` |
 

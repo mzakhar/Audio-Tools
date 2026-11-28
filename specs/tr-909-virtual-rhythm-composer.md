@@ -1,5 +1,7 @@
 # TR-909-Style Virtual Rhythm Composer Specification
 
+> **Retired (2026-11-28).** The 909 Rhythm Composer view and `state.patterns` were removed in favour of the generic F4 Sequencer view (`specs/pads-gap-analysis.md` §5). The 909 voice engine (`drums/tr909-kit.js`) remains as the `kit` instrument. Schema v8 migrates old patterns to MIDI clips. Kept for history only.
+
 ## 1. Purpose
 
 Add a TR-909-style virtual drum machine to Synth as a first-class instrument and pattern editor. The goal is not a branded clone or a pixel-for-pixel recreation. The feature should capture the workflow users expect from a classic 16-step rhythm composer: immediate drum programming, per-instrument tone shaping, accent/shuffle/flam timing, and pattern clips that can be arranged in the DAW.
