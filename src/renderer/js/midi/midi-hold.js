@@ -14,6 +14,13 @@ const EMPTY_STATE = { held: new Map(), deferred: new Map() }
 
 const keyOf = e => `${e.deviceKey ?? ''}|${e.channel}`
 
+/** Forget one device's pedal + deferred note-offs (it unplugged); others untouched. */
+export function dropDeviceHold(state, deviceKey) {
+  const prefix = `${deviceKey}|`
+  const keep = map => new Map([...map].filter(([k]) => !k.startsWith(prefix)))
+  return { held: keep(state.held), deferred: keep(state.deferred) }
+}
+
 export function holdReducer(state = EMPTY_STATE, event) {
   const k = keyOf(event)
   const off = pitch => ({ kind: 'note-off', channel: event.channel, pitch, deviceKey: event.deviceKey, device: event.device })

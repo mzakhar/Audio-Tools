@@ -103,6 +103,17 @@ describe('device velocity curve', () => {
     expect(seen).toEqual([['SMC-PAD', 'smc-pad'], ['Keystation', 'keystation']])
   })
 
+  it('a replugged port (new object, same id) is rebound', async () => {
+    const inputs = setupMockMidi([{ id: 'p', name: 'SMC-PAD' }])
+    await MidiController.requestAccess()
+    MidiController.setEnabledInputs(['p'])
+    const fresh = { id: 'p', name: 'SMC-PAD', onmidimessage: null }
+    inputs.set('p', fresh)
+    MidiController.setEnabledInputs(['p'])
+    expect(typeof fresh.onmidimessage).toBe('function')
+    expect(MidiController._inputs.get('p').port).toBe(fresh)
+  })
+
   it('note maps are per device', async () => {
     setupMockMidi([{ id: 'p', name: 'SMC-PAD' }, { id: 'k', name: 'Keystation' }])
     await MidiController.requestAccess()

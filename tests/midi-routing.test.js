@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { routeChannel, padsDefaultTrack } from '../src/renderer/js/midi/midi-routing.js'
+import { routeChannel, padsDefaultTrack, routeMidiEvent } from '../src/renderer/js/midi/midi-routing.js'
 
 function track(id, midiChannel) {
   return midiChannel === undefined ? { id } : { id, midiChannel }
@@ -49,6 +49,24 @@ describe('routeChannel', () => {
     })
     it('single-omni rule applies after the filter', () => {
       expect(routeChannel([dev('a', 'pad'), track('b')], 0, null, 'kb')).toEqual(['b'])
+    })
+  })
+
+  describe('routeMidiEvent pad default', () => {
+    const kit = { id: 'k', instrument: { type: 'kit' } }
+    const syn = { id: 's' }
+    const ev = { channel: 9, deviceKey: 'pad', armedTrackId: 's', isPadNote: true }
+    it('goes to the kit when nothing claims it', () => {
+      expect(routeMidiEvent([syn, kit], ev)).toEqual(['k'])
+    })
+    it('explicit device binding wins via routeChannel', () => {
+      expect(routeMidiEvent([{ ...syn, midiDevice: 'pad' }, kit], ev)).toEqual(['s'])
+    })
+    it('a track declaring channel 9 wins via routeChannel', () => {
+      expect(routeMidiEvent([{ ...syn, midiChannel: 9 }, kit], ev)).toEqual(['s'])
+    })
+    it('non-pad events use routeChannel', () => {
+      expect(routeMidiEvent([syn, kit], { ...ev, isPadNote: false })).toEqual(['s'])
     })
   })
 

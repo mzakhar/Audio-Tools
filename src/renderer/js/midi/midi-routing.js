@@ -26,6 +26,19 @@ export function routeChannel(tracks, channel, armedTrackId, device) {
 }
 
 /**
+ * routeChannel plus the pad default: a pad controller's pad-channel note goes to
+ * the first kit track unless a track explicitly claims it (bound to that device,
+ * or declaring the pad channel itself).
+ */
+export function routeMidiEvent(tracks, { channel, deviceKey, armedTrackId, isPadNote, padChannel = 9 }) {
+  if (isPadNote && !tracks.some(t => (deviceKey !== undefined && t.midiDevice === deviceKey) || t.midiChannel === padChannel)) {
+    const kitId = padsDefaultTrack(tracks)
+    if (kitId) return [kitId]
+  }
+  return routeChannel(tracks, channel, armedTrackId, deviceKey)
+}
+
+/**
  * Pad controller default target: the first kit track, unless the caller found
  * an explicit midiDevice binding. Returns an id or null. Single seam so it can
  * be repointed at a dedicated pads track.

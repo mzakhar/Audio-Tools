@@ -10,8 +10,8 @@ import Sequencer from './sequencer.js'
 import Recorder from './recorder.js'
 import ProjectStore, { AddTrack, AddClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, SetTrackFlashAssets } from './store/ProjectStore.js'
 import RackEngine from './rack/rack-engine.js'
-import { routeChannel, padsDefaultTrack } from './midi/midi-routing.js'
-import { holdReducer } from './midi/midi-hold.js'
+import { routeChannel, routeMidiEvent } from './midi/midi-routing.js'
+import { holdReducer, dropDeviceHold } from './midi/midi-hold.js'
 import { createTakeRecorder } from './midi/take-recorder.js'
 import { liveInstrumentFor, paletteAcceptsNote, kitAcceptsNote } from './midi/live-instrument.js'
 import FileAdapter from './io/FileAdapter.js'
@@ -992,7 +992,10 @@ function renderInstrumentSlot() {
     channelEl.textContent = !track ? 'new track on first note'
       : track.midiChannel == null ? 'omni'
       : 'ch ' + (track.midiChannel + 1)
-    if (track?.midiDevice) channelEl.textContent += ' · ' + track.midiDevice
+    if (track?.midiDevice) {
+      const known = groupInputs(MidiController.getInputs()).find(g => g.key === track.midiDevice)
+      channelEl.textContent += ' · ' + (known?.name ?? track.midiDevice)
+    }
   }
   const stateEl = document.getElementById('slot-state')
   if (stateEl) {
@@ -1075,11 +1078,10 @@ let _padsIdSeq = 0
 function midiRouteIds(detail, midiTracks) {
   const isPadNote = (detail.kind === 'note-on' || detail.kind === 'note-off') &&
     SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel
-  if (isPadNote && !midiTracks.some(t => t.midiDevice === detail.deviceKey)) {
-    const kitId = padsDefaultTrack(midiTracks)
-    if (kitId) return [kitId]
-  }
-  return routeChannel(midiTracks, detail.channel, _midiTargetTrackId, detail.deviceKey)
+  return routeMidiEvent(midiTracks, {
+    channel: detail.channel, deviceKey: detail.deviceKey, armedTrackId: _midiTargetTrackId,
+    isPadNote, padChannel: SMC_PAD.pads.channel
+  })
 }
 
 /** The track the pads play: the armed kit track, else the first kit track, else a new one. */
@@ -2286,8 +2288,11 @@ function updateMidiDeviceList(inputs) {
   const groups = groupInputs(inputs)
   const saved = savedMidiEnabled()
   const enabledIds = []
+  const isAux = name => /clock|thru/i.test(name || '')
+  // Nothing saved and only clock/thru ports: open the first anyway, as before.
+  const lastResort = !Object.keys(saved).length && groups.every(g => isAux(g.name)) ? groups[0]?.key : null
   for (const { key, name, primaryId } of groups) {
-    const on = saved[key] ?? !/clock|thru/i.test(name || '')
+    const on = saved[key] ?? (!isAux(name) || key === lastResort)
     if (on) enabledIds.push(primaryId)
     const label = document.createElement('label')
     const box = document.createElement('input')
@@ -2570,14 +2575,20 @@ function initMidi() {
     // actually went away can be holding notes nothing can release — plugging
     // a second controller in mid-performance must not cut the first one off.
     const vanished = MidiController.enabledInputs().filter(open => !e.detail.inputs.some(input => input.id === open.id))
-    if (vanished.length) {
-      disposeLiveInstruments()
-      // Their pedal, program and sounding-note state would never be released.
-      for (const { key } of vanished) {
-        _channelPrograms.delete(key)
-        for (const k of [..._soundingRoutes.keys()]) if (k.startsWith(`${key}:`)) _soundingRoutes.delete(k)
+    // Only what a vanished device held or sounded is released; other devices play on.
+    for (const { key } of vanished) {
+      _channelPrograms.delete(key)
+      if (_holdState) _holdState = dropDeviceHold(_holdState, key)
+      for (const [k, ids] of [..._soundingRoutes]) {
+        if (!k.startsWith(`${key}:`)) continue
+        _soundingRoutes.delete(k)
+        for (const id of ids) {
+          const live = _liveInstruments.get(id)
+          if (!live) continue
+          if (live.inst.panic) live.inst.panic()
+          else { try { live.inst.dispose() } catch (err) {} _liveInstruments.delete(id) }
+        }
       }
-      _holdState = undefined
     }
     updateMidiDeviceList(e.detail.inputs)
   })

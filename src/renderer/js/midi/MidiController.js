@@ -68,11 +68,13 @@ const MidiController = {
       const key = keyOf(port.name)
       if (seen.has(key)) continue
       seen.add(key)
-      next.set(id, this._inputs.get(id) ?? {
+      const prev = this._inputs.get(id)
+      // A replug gives a new MIDIInput object under the same id: rebuild, keep nothing stale.
+      next.set(id, prev?.port === port ? prev : {
         port, key, name: port.name, curve: curveForDevice(port.name), noteMap: null, mappedHeld: new Map()
       })
     }
-    for (const [id, entry] of this._inputs) if (!next.has(id)) entry.port.onmidimessage = null
+    for (const [id, entry] of this._inputs) if (next.get(id) !== entry) entry.port.onmidimessage = null
     this._inputs = next
     for (const entry of next.values()) entry.port.onmidimessage = e => this._onMidiMessage(entry, e)
   },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { holdReducer } from '../src/renderer/js/midi/midi-hold.js'
+import { holdReducer, dropDeviceHold } from '../src/renderer/js/midi/midi-hold.js'
 
 const pedalDown = channel => ({ kind: 'cc', channel, controller: 64, value: 127 })
 const pedalUp = channel => ({ kind: 'cc', channel, controller: 64, value: 0 })
@@ -82,6 +82,16 @@ describe('holdReducer', () => {
     s = holdReducer(s, { ...noteOff(0, 62), ...A }).state
     expect(holdReducer(s, { ...pedalUp(0), ...B }).emit).toEqual([])
     expect(holdReducer(s, { ...pedalUp(0), ...A }).emit).toEqual([{ ...noteOff(0, 62), ...A }])
+  })
+
+  it('dropDeviceHold clears only that device', () => {
+    const A = { deviceKey: 'a' }, B = { deviceKey: 'b' }
+    let s = holdReducer(undefined, { ...pedalDown(0), ...A }).state
+    s = holdReducer(s, { ...pedalDown(0), ...B }).state
+    s = holdReducer(s, { ...noteOff(0, 60), ...A }).state
+    s = dropDeviceHold(s, 'a')
+    expect(holdReducer(s, { ...pedalUp(0), ...A }).emit).toEqual([])
+    expect(holdReducer(s, { ...noteOff(0, 61), ...B }).emit).toEqual([])   // B still held
   })
 
   it('a message that changes nothing returns the identical state object, no allocation', () => {
