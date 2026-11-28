@@ -148,7 +148,12 @@ const BrowserAdapter = {
       throw e
     }
     const ids = []
-    for await (const name of dir.keys()) if (name.endsWith('.bin') && SAMPLE_ID.test(name.slice(0, -4))) ids.push(name.slice(0, -4))
+    // Only whole files (the id ends in its byte length): a truncated or empty one is rewritten on the next save.
+    for await (const [name, handle] of dir.entries()) {
+      const id = name.slice(0, -4)
+      if (handle.kind !== 'file' || !name.endsWith('.bin') || !SAMPLE_ID.test(id)) continue
+      if ((await handle.getFile()).size === Number(id.split('-')[2])) ids.push(id)
+    }
     return ids
   },
 

@@ -86,6 +86,11 @@ describe('main project-samples files', () => {
     expect(await listSamples(dir)).toEqual([idA])
     expect((await readdir(join(dir, 'samples')))).toEqual([`${idA}.bin`])
   })
+  it('does not list a truncated file, so the next save rewrites it', async () => {
+    await mkdir(join(dir, 'samples'), { recursive: true })
+    await writeFile(join(dir, 'samples', `.bin`), new Uint8Array([1]))
+    expect(await listSamples(dir)).toEqual([])
+  })
   it('refuses oversize and non-bytes, cleans temp on failure', async () => {
     await expect(writeSample(dir, idA, new Uint8Array(MAX_SAMPLE_BYTES + 1))).rejects.toThrow(/too large/)
     await expect(writeSample(dir, idA, 'str')).rejects.toThrow(/Invalid/)
@@ -115,11 +120,14 @@ describe('FileAdapter samples', () => {
       getFileHandle: async (name, opts) => {
         if (!files.has(name) && !opts?.create) throw Object.assign(new Error('nf'), { name: 'NotFoundError' })
         return {
-          getFile: async () => ({ arrayBuffer: async () => files.get(name).buffer }),
+          getFile: async () => ({ size: files.get(name)?.length ?? 0, arrayBuffer: async () => files.get(name).buffer }),
           createWritable: async () => { let d; return { write: async b => { d = b }, close: async () => { files.set(name, new Uint8Array(d)) } } }
         }
       },
-      keys: async function* () { yield* files.keys(); yield 'notes.txt' }
+      entries: async function* () {
+        for (const [name, bytes] of files) yield [name, { kind: 'file', getFile: async () => ({ size: bytes.length }) }]
+        yield ['notes.txt', { kind: 'file', getFile: async () => ({ size: 0 }) }]
+      }
     }
     const root = {
       getDirectoryHandle: async (name, opts) => {

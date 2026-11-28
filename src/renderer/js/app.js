@@ -2070,7 +2070,7 @@ function initProjectCommands() {
     AudioStore.reset()
     AudioStore.setProjectDir(handle)
     ProjectStore.load(state)
-    restoreProjectSamples(state, handle)
+    restoreProjectSamples(state, handle).catch(e => showToast(`Pad samples not restored: ${e?.message || e}`))
     // Load all referenced audio files
     for (const track of state.tracks) {
       for (const clip of track.clips) {

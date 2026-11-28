@@ -83,5 +83,13 @@ export async function readSample(projectDir, id) {
 export async function listSamples(projectDir) {
   const { dir } = samplePath(projectDir, 'smp-0000000000000000-0')
   if (!await checkDir(projectDir, dir)) return []
-  return (await readdir(dir)).filter(n => n.endsWith('.bin') && SAMPLE_ID.test(n.slice(0, -4))).map(n => n.slice(0, -4))
+  // Only whole files: the id ends in its byte length, so a truncated or empty file is not "present" and the next save rewrites it.
+  const ids = []
+  for (const n of await readdir(dir)) {
+    const id = n.slice(0, -4)
+    if (!n.endsWith('.bin') || !SAMPLE_ID.test(id)) continue
+    const info = await lstat(resolve(dir, n)).catch(() => null)
+    if (info?.isFile() && info.size === Number(id.split('-')[2])) ids.push(id)
+  }
+  return ids
 }
