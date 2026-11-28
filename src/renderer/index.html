@@ -145,10 +145,8 @@
         <button id="midi-enable-btn" class="btn midi-btn">ENABLE MIDI</button>
       </div>
       <div class="dlg-row">
-        <label class="dlg-label" for="midi-device-select">INPUT</label>
-        <select id="midi-device-select" class="midi-select" aria-label="MIDI input device" style="display:none">
-          <option value="">— no device —</option>
-        </select>
+        <span class="dlg-label" id="midi-device-list-label">INPUTS</span>
+        <div id="midi-device-list" class="midi-device-list" role="group" aria-labelledby="midi-device-list-label" style="display:none"></div>
       </div>
       <p class="dlg-note">Web MIDI needs a secure context (https or localhost). On the plain-http LAN address there is no MIDI at all.</p>
     </div>

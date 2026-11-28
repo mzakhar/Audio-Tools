@@ -164,6 +164,24 @@ export function SetTrackMidiChannel(trackId, channel) {
   }
 }
 
+/** Bind a MIDI track to one input device (device-group deviceKey); null/'' = any. No schema bump: optional field. */
+export function SetTrackMidiDevice(trackId, deviceKey) {
+  return {
+    label: `Set track MIDI device`,
+    execute(state) {
+      const next = JSON.parse(JSON.stringify(state))
+      const track = next.tracks.find(t => t.id === trackId)
+      if (!track) return next
+      if (typeof deviceKey === 'string' && deviceKey) track.midiDevice = deviceKey
+      else delete track.midiDevice
+      return next
+    },
+    undo(state) {
+      return state
+    }
+  }
+}
+
 export function SetTrackInstrument(trackId, instrument) {
   return {
     label: `Set track instrument`,

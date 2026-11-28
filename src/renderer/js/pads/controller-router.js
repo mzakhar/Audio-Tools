@@ -49,7 +49,7 @@ export function createControllerRouter({ profileFor, overrides, applyKnob, knobC
       swallowRelease = false
       if (swallow && r.kind === 'button' && !r.pressed) return true
       if (r.kind === 'knob') {
-        const key = learnKey(detail)
+        const key = `${device}|${learnKey(detail)}` // per device: two controllers can share cc numbers
         const delta = knobDelta(last.get(key), r.value)
         last.set(key, r.value)
         if (delta) {
