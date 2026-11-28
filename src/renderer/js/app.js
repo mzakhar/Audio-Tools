@@ -1150,7 +1150,7 @@ function prewarmPads() {
   if (!AudioEngine.getContext()) return
   const track = _hot.byId.get(padsTrackIdNow())
   const sig = track && `${track.id}|${_hot.sigs.get(track.id)}`
-  if (!track || sig === _padsPrewarmSig) return
+  if (!track || (sig === _padsPrewarmSig && _liveInstruments.has(track.id))) return
   const entry = liveEntryFor(track)
   _padsPrewarmSig = entry ? sig : null
   Promise.resolve(entry?.inst.prewarm?.()).catch(() => {})
@@ -1161,8 +1161,10 @@ const padsDims = () => ({ loopBars: _hot.pads.loopBars, beatsPerBar: _hot.beatsP
 const commitPadsPass = () => _padsSession?.commit(_hot.pads.loopBars, _hot.beatsPerBar)
 
 /** The matching release of a view pad (pointer up, key up): a note-off like a hardware pad's, so Repeat lets go. */
+const _padsPressTargets = new Map()
 function padsRelease(note) {
-  const target = _hot.byId.get(padsTrackIdNow())
+  const target = _padsPressTargets.get(note)
+  _padsPressTargets.delete(note)
   if (!target) return
   document.dispatchEvent(new CustomEvent('midi-event', {
     detail: { kind: 'note-off', channel: target.midiChannel ?? 0, pitch: note, velocity: 0, source: 'pads-view', trackId: target.id }
@@ -1174,6 +1176,7 @@ function padsTrigger(note, velocity) {
   ensureAudio()
   const target = padsTrack()
   if (!target) return
+  _padsPressTargets.set(note, target)
   document.dispatchEvent(new CustomEvent('midi-event', {
     detail: { kind: 'note-on', channel: target.midiChannel ?? 0, pitch: note, velocity, source: 'pads-view', trackId: target.id }
   }))
@@ -2595,6 +2598,8 @@ function initMidi() {
     // Auto-provision: a note into an empty project makes the track it belongs
     // on, once. Note-offs never provision — they can only follow a note-on.
     if (detail.kind === 'note-on') {
+      if (!detail.trackId && SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel && !padsTrackIdNow() &&
+          !_hot.midiTracks.some(t => (detail.deviceKey !== undefined && t.midiDevice === detail.deviceKey) || t.midiChannel === SMC_PAD.pads.channel)) padsTrack()
       if (!_hot.midiTracks.length && !detail.trackId) ensureMidiTrack()
       // A hardware octave button has to be visible: scroll the key window to
       // the note instead of letting it disappear. Pads send percussion notes
@@ -2611,7 +2616,7 @@ function initMidi() {
       ? (_hot.byId.has(detail.trackId) ? [detail.trackId] : [])
       : midiRouteIds(detail, midiTracks))
     const ids = detail.kind === 'note-off' ? (_soundingRoutes.get(routeKey) || route()) : route()
-    if (detail.kind === 'note-on') _soundingRoutes.set(routeKey, ids)
+    if (detail.kind === 'note-on' && detail.source !== 'repeat') _soundingRoutes.set(routeKey, ids)
     else if (detail.kind === 'note-off') _soundingRoutes.delete(routeKey)
 
     for (const trackId of ids) {

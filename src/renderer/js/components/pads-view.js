@@ -19,7 +19,7 @@ const KNOB_HELP = [
   'Tune: pitch of the selected pad, in semitones.',
   'Decay: length of the selected pad, as a percentage (909 and sample pads).',
   'Filter: brightness of the selected pad (909 pads).',
-  'Level: volume of the selected pad (909 and sample pads).',
+  'Level: volume of the selected pad.',
   'Snap strength: how far recorded hits move to the grid.',
   'BPM: project tempo.',
 ]

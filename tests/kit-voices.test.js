@@ -179,6 +179,31 @@ describe('kitInstrument: instrument slots', () => {
     expect(f.noteOff.mock.calls[0][1]).toBeGreaterThan(1)
   })
 
+  it('scales instrument velocity by both level layers and silences zero', () => {
+    const { inst, built } = setup({ 36: { voice: 'instrument', instrument: lead, perf: { level: 0.5 } } })
+    inst.hit(36, 1, 0, { level: 0.5 })
+    expect(built[0].inst.noteOn).toHaveBeenCalledWith(60, 32, 0)
+    inst.hit(36, 1, 1, { level: 0 })
+    expect(built[0].inst.noteOn).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not prewarm a disposed slot or cache an unavailable builder', async () => {
+    const { inst, built } = setup({ 36: { voice: 'instrument', instrument: lead } })
+    const warming = inst.prewarm()
+    inst.dispose()
+    await warming
+    expect(built[0].inst.prewarm).toHaveBeenCalledOnce()
+    expect(built[0].inst.dispose).toHaveBeenCalledOnce()
+    await inst.prewarm()
+    expect(built).toHaveLength(1)
+    const ctx = makeCtx()
+    const buildInstrument = vi.fn().mockReturnValueOnce(null).mockReturnValue(fake())
+    const retry = kitInstrument({ slots: { 36: { voice: 'instrument', instrument: lead } } }, { ctx, output: {}, buildInstrument })
+    retry.hit(36, 1)
+    retry.hit(36, 1)
+    expect(buildInstrument).toHaveBeenCalledTimes(2)
+  })
+
   it('rebuilds when the descriptor changes, disposing the old one', () => {
     const { inst, built, k } = setup({ 36: { voice: 'instrument', instrument: lead, note: 60 } })
     inst.hit(36, 1, 0)

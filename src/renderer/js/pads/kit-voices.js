@@ -70,17 +70,19 @@ const VOICE_IDS = new Set(['bd', 'sd', 'lt', 'mt', 'ht', 'rs', 'cp', 'ch', 'oh',
  */
 export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildInstrument, key = 'kit' }) {
   const open = new Map() // group → gain node carrying the sounding open voice
+  let disposed = false
   const slotInsts = new Map() // note → { sig, inst } for instrument slots, built on first hit
 
   function slotInstrument(note, def) {
-    if (!buildInstrument || !def.instrument || def.instrument.type === 'kit') return null   // no kit in a kit
+    if (disposed || !buildInstrument || !def.instrument || def.instrument.type === 'kit') return null   // no kit in a kit
     const sig = JSON.stringify(def.instrument)
     const cached = slotInsts.get(note)
     if (cached?.sig === sig) return cached.inst
     try { cached?.inst?.dispose() } catch { /* already gone */ }
     let inst = null
     try { inst = buildInstrument(def.instrument, `${key}:pad${note}`) } catch { inst = null }
-    slotInsts.set(note, { sig, inst })
+    if (inst) slotInsts.set(note, { sig, inst })
+    else slotInsts.delete(note)
     return inst
   }
 
@@ -98,12 +100,14 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildIns
     if (!def || !(vel01 > 0)) return
     const t = Math.max(time, ctx.currentTime)
     if (def.voice === 'instrument') {
-      // ponytail: only TUNE (tuneSt) applies; decay/filter/level knobs need per-instrument params.
+      // ponytail: decay/filter knobs need per-instrument params.
       const inst = slotInstrument(pitch, def)
       if (!inst) return
       const perf = combine(perfFor ? perfFor(pitch) : def.perf, override)
       const note = clamp(Math.round((def.note ?? 60) + (perf?.tuneSt ?? 0)), 0, 127)
-      inst.noteOn(note, Math.max(1, Math.round(vel01 * 127)), t)
+      const velocity = Math.round(clamp(vel01 * (perf?.level ?? 1), 0, 1) * 127)
+      if (!velocity) return
+      inst.noteOn(note, velocity, t)
       inst.noteOff(note, t + INSTRUMENT_GATE)
       return
     }
@@ -141,7 +145,7 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildIns
       for (const kind of ['hat', 'crash', 'ride']) metalBuffer(ctx, kind)
       const slotWarm = Object.entries(kit.slots).filter(([, d]) => d?.voice === 'instrument').map(([note, d]) => {
         const inst = slotInstrument(Number(note), d)
-        return Promise.resolve().then(() => inst?.prewarm?.() ?? inst?.preload?.())
+        try { return Promise.resolve(inst?.prewarm?.() ?? inst?.preload?.()) } catch (error) { return Promise.reject(error) }
       })
       const ids = Object.values(kit.slots).filter(d => d.voice === 'sample').map(d => d.sampleId)
       if (!sampleStore || !ids.length) return Promise.allSettled(slotWarm).then(() => {})
@@ -152,6 +156,7 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildIns
       })]).then(() => {})
     },
     dispose() {
+      disposed = true
       for (const group of [...open.keys()]) duck(group, ctx.currentTime)
       for (const { inst } of slotInsts.values()) { try { inst?.dispose() } catch { /* already gone */ } }
       slotInsts.clear()

@@ -106,7 +106,7 @@ or the instrument UI.
   Assign opens the instrument browser in pick mode
   (`open({ onPick, title, filter })`, FM-1 rows hidden). The slot plays its
   instrument at `note` (60, or a drum palette's GM note) for a 0.25 s gate;
-  TUNE shifts it in semitones, the other knobs do nothing yet. Built lazily per
+  TUNE shifts it in semitones; LEVEL scales velocity. DECAY and FILTER do nothing yet. Built lazily per
   pad through an injected `buildInstrument`. Arrange playback and bounce play
   palette and pack slots; rack slots are live-only for now.
 
