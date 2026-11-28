@@ -7,12 +7,10 @@ import { text } from './digest.js'
 export const MAX_SUMMARY = 240
 export const MAX_ACTIONS = 24
 export const MAX_NOTES = 512
-export const MAX_CHAIN = 64
 export const MAX_PARAM_ENTRIES = 32
 
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype'])
 const MIXER_PARAMS = new Set(['volume', 'pan', 'mute', 'solo'])
-const BAR_PARAMS = new Set(['scale', 'shuffle', 'flam', 'lastStep', 'totalAccent'])
 const TRACK_TYPES = new Set(['audio', 'midi'])
 const INSTRUMENT_TYPES = new Set(['palette', 'rack', 'pack'])
 
@@ -118,24 +116,6 @@ const endpoint = value => {
   return moduleId === null || port === null ? null : { moduleId, port }
 }
 
-const stepPatch = value => {
-  if (!plainObject(value)) return null
-  const out = {}
-  for (const [key, check] of [['on', bool], ['accent', bool], ['flam', bool], ['velocity', num(0, 1)]]) {
-    if (value[key] === undefined) continue
-    const checked = check(value[key])
-    if (checked === null) return null
-    out[key] = checked
-  }
-  return Object.keys(out).length ? out : null
-}
-
-const chainList = value => {
-  if (!Array.isArray(value) || !value.length || value.length > MAX_CHAIN) return null
-  const chain = value.map(int(0, 255))
-  return chain.some(item => item === null) ? null : chain
-}
-
 // ── The allowlist.  Adding a name here widens what a model may do. ─────────
 // A spec is either a field map, or a function for cross-field rules.
 const SPECS = {
@@ -172,21 +152,6 @@ const SPECS = {
   AddEffect: { trackId: idOrRef, type: objectKey, params: paramBag },
   RemoveEffect: { trackId: idOrRef, effectId: idOrRef },
   SetEffectParam: { trackId: idOrRef, effectId: idOrRef, param: objectKey, value: scalar },
-
-  SetPatternStep: { patternId: id, barIndex: int(0, 63), instrumentId: objectKey, stepIndex: int(0, 15), patch: stepPatch },
-  SetBarParam: args => {
-    const patternId = id(args.patternId)
-    const barIndex = int(0, 63)(args.barIndex)
-    const key = oneOf(BAR_PARAMS)(args.key)
-    if (patternId === null || barIndex === null || key === null) return null
-    const value = key === 'scale' ? str(16)(args.value)
-      : key === 'lastStep' ? int(1, 16)(args.value)
-      : num(0, 1)(args.value)
-    return value === null ? null : { patternId, barIndex, key, value }
-  },
-  ClearBar: { patternId: id, barIndex: int(0, 63) },
-  AddBar: { patternId: id, copyFrom: optional(int(0, 63), null) },
-  SetChain: { patternId: id, chain: chainList },
 
   AddModule: { rackId: id, type: objectKey, rail: optional(int(0, 7), 0), hp: optional(int(0, 512), 0), params: paramBag },
   RemoveModule: { rackId: id, moduleId: idOrRef },
@@ -295,7 +260,6 @@ const trackOf = (state, trackId) => (state?.tracks || []).find(track => track.id
 const clipOf = (track, clipId) => (track?.clips || []).find(item => item.id === clipId)
 const rackOf = (state, rackId) => (state?.racks || {})[rackId]
 const moduleOf = (rack, moduleId) => (rack?.modules || []).find(mod => mod.id === moduleId)
-const patternOf = (state, patternId) => (state?.patterns || {})[patternId]
 
 const has = (set, value) => set instanceof Set ? set.has(value) : Array.isArray(set) ? set.includes(value) : null
 
@@ -325,7 +289,6 @@ function collectIds(state) {
     for (const mod of rack?.modules || []) ids.add(mod.id)
     for (const cable of rack?.cables || []) ids.add(cable.id)
   }
-  for (const patternId of Object.keys(state?.patterns || {})) ids.add(patternId)
   ids.delete(undefined)
   return ids
 }
@@ -446,23 +409,6 @@ export function validatePlan(plan, state, capabilities = {}) {
         const track = trackOf(state, args.trackId)
         if (!track) { errors.push(`${where}: track not found`); break }
         if (!(track.effects || []).some(effect => effect.id === args.effectId)) errors.push(`${where}: effect not found`)
-        break
-      }
-      case 'SetPatternStep': case 'SetBarParam': case 'ClearBar': case 'AddBar': case 'SetChain': {
-        const pattern = patternOf(state, args.patternId)
-        if (!pattern) { errors.push(`${where}: pattern not found`); break }
-        const bars = pattern.bars || []
-        if (action === 'SetChain') {
-          if (args.chain.some(barIndex => barIndex >= bars.length)) errors.push(`${where}: chain names a missing bar`)
-          break
-        }
-        if (action === 'AddBar') {
-          if (args.copyFrom !== null && !bars[args.copyFrom]) errors.push(`${where}: bar not found`)
-          break
-        }
-        const bar = bars[args.barIndex]
-        if (!bar) { errors.push(`${where}: bar not found`); break }
-        if (action === 'SetPatternStep' && !(bar.lanes || {})[args.instrumentId]) errors.push(`${where}: instrument not in this bar`)
         break
       }
       case 'AddModule': {
@@ -586,11 +532,6 @@ export function describeAction(action, state, actions = [], packs = []) {
     case 'AddEffect': return `Add a ${args.type} effect to "${track()}"`
     case 'RemoveEffect': return `Remove an effect from "${track()}"`
     case 'SetEffectParam': return `Set ${args.param} to ${args.value} on an effect on "${track()}"`
-    case 'SetPatternStep': return `${args.patch.on === false ? 'Clear' : 'Set'} ${args.instrumentId} step ${args.stepIndex + 1} in bar ${args.barIndex + 1}`
-    case 'SetBarParam': return `Set ${args.key} to ${args.value} in bar ${args.barIndex + 1}`
-    case 'ClearBar': return `Clear bar ${args.barIndex + 1}`
-    case 'AddBar': return args.copyFrom === null ? 'Add an empty bar' : `Add a copy of bar ${args.copyFrom + 1}`
-    case 'SetChain': return `Play bars ${args.chain.map(index => index + 1).join(', ')}`
     case 'AddModule': return `Add a ${args.type.toUpperCase()} module to ${rack()}, rail ${args.rail + 1}`
     case 'RemoveModule': return `Remove ${mod()} from ${rack()}`
     case 'MoveModule': return `Move ${mod()} to rail ${args.rail + 1} of ${rack()}`
@@ -629,11 +570,6 @@ const CALLS = {
   AddEffect: (a, mint, ids) => ['AddEffect', a.trackId, a.type, a.params, ids.effectId],
   RemoveEffect: a => ['RemoveEffect', a.trackId, a.effectId],
   SetEffectParam: a => ['SetEffectParam', a.trackId, a.effectId, a.param, a.value],
-  SetPatternStep: a => ['SetPatternStep', a.patternId, a.barIndex, a.instrumentId, a.stepIndex, a.patch],
-  SetBarParam: a => ['SetBarParam', a.patternId, a.barIndex, a.key, a.value],
-  ClearBar: a => ['ClearBar', a.patternId, a.barIndex],
-  AddBar: a => ['AddBar', a.patternId, { copyFrom: a.copyFrom }],
-  SetChain: a => ['SetChain', a.patternId, a.chain],
   AddModule: (a, mint, ids) => ['AddModule', a.rackId, a.type, { rail: a.rail, hp: a.hp, params: a.params, id: ids.moduleId }],
   RemoveModule: a => ['RemoveModule', a.rackId, a.moduleId],
   MoveModule: a => ['MoveModule', a.rackId, a.moduleId, a.rail, a.hp],

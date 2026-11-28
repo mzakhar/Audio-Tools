@@ -29,8 +29,7 @@ export function commandItems(opts = {}) {
       label: 'Play',
       shortcut: null,
       group: 'transport',
-      // The 909 is its own view with its own Bar/Chain transport.
-      enabled: mode !== 'tr909',
+      enabled: true,
       visible: true,
     },
     {

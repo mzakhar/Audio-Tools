@@ -1,7 +1,6 @@
 // ProjectStore.js — Central state store for the DAW
 // Implements a command pattern for undo/redo.
 
-import { INSTRUMENTS } from '../drums/tr909-kit.js'
 import { KITS } from '../pads/kit.js'
 import Palettes, { paletteDefaults, paletteParamKeys, clampPaletteParam } from '../palettes.js'
 
@@ -14,7 +13,7 @@ function genId(prefix = 'id') { return `${prefix}-${++_idCounter}-${Date.now()}`
 // ---------------------------------------------------------------------------
 // Default state schema
 // ---------------------------------------------------------------------------
-export const CURRENT_VERSION = 7
+export const CURRENT_VERSION = 8
 
 export const DEFAULT_PADS = { loopBars: 2, groove: 0.5, snapGrid: 0.25, snapStrength: 1, metronome: true, countInBars: 1, full: false, ladder: null, repeatRate: '1/16', muted: [] }
 const LADDER_PARAMS = ['velocity', 'tune', 'decay', 'filter']
@@ -30,7 +29,6 @@ export const DEFAULT_STATE = {
     channels: [],   // MixerChannel[]
     master: { volume: 0.85 }
   },
-  patterns: {},     // id → PatternClip data
   buses: [
     { id: 'reverb', name: 'Reverb', returnLevel: 0.8,  params: { decay: 1.5 } },
     { id: 'delay',  name: 'Delay',  returnLevel: 0.6,  params: { time: 0.375, feedback: 0.4 } },
@@ -103,7 +101,77 @@ export function migrate(projectJson) {
     next.pads = { ...DEFAULT_PADS, ...(next.pads || {}) }
     next.version = 7
   }
+  if ((next.version ?? 1) < 8) {
+    // The 909 Rhythm Composer view is gone: its patterns become MIDI clips on a
+    // kit track. Lossy by design — flam and shuffle are dropped, accent folds
+    // into velocity. Empty patterns (any project that only opened the view) are
+    // skipped so no spurious track appears.
+    for (const [key, pattern] of Object.entries(next.patterns || {})) {
+      const notes = patternNotes(pattern)
+      if (!notes.length) continue
+      const track = migratedKitTrack(next)
+      const startBeat = Math.max(0, ...track.clips.map(c => (c.startBeat ?? 0) + (c.duration ?? 0)))
+      const id = `clip-909-${key}`
+      track.clips.push({
+        id, type: 'midi', name: pattern.name || '909', startBeat,
+        duration: patternBeats(pattern),
+        notes: notes.map((note, i) => ({ ...note, id: `${id}-n${i}` }))
+      })
+    }
+    delete next.patterns
+    for (const track of next.tracks || []) {
+      const instrument = track.instrument
+      if (instrument?.type === 'palette' && instrument.paletteKey === 'tr909') {
+        track.instrument = { type: 'palette', paletteKey: 'classic', params: paletteDefaults('classic') }
+      }
+    }
+    next.version = 8
+  }
   return next
+}
+
+// default-909 kit notes for the old 909 lane ids (pads/kit.js MAIN).
+const VOICE_NOTE = { bd: 36, rs: 37, sd: 38, cp: 39, lt: 41, ch: 42, mt: 45, oh: 46, ht: 48, cr: 49, rd: 51 }
+const barStepBeats = bar => (bar?.scale === '1/32' ? 0.125 : 0.25)
+const barBeats = bar => (bar?.lastStep ?? 16) * barStepBeats(bar)
+const patternChain = pattern => (pattern.chain?.length ? pattern.chain : [0]).map(i => pattern.bars?.[i]).filter(Boolean)
+const patternBeats = pattern => patternChain(pattern).reduce((sum, bar) => sum + barBeats(bar), 0)
+
+/** Notes (no ids) for a v7 909 pattern, its chain expanded in order. Pure. */
+function patternNotes(pattern) {
+  const notes = []
+  let offset = 0
+  for (const bar of patternChain(pattern)) {
+    const stepBeats = barStepBeats(bar)
+    const lastStep = bar.lastStep ?? 16
+    for (const [voice, steps] of Object.entries(bar.lanes || {})) {
+      const pitch = VOICE_NOTE[voice]
+      if (pitch === undefined) continue
+      ;(steps || []).forEach((step, i) => {
+        if (!step?.on || i >= lastStep) return
+        const accent = step.accent ? (bar.totalAccent ?? 0) * 0.25 : 0
+        notes.push({ pitch, startBeat: offset + i * stepBeats, duration: stepBeats, velocity: Math.min(1, (step.velocity ?? 0.85) + accent) })
+      })
+    }
+    offset += barBeats(bar)
+  }
+  return notes.sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch)
+}
+
+/** First default-909 kit track, else a new one (deterministic ids: migrate is pure). */
+function migratedKitTrack(next) {
+  if (!next.tracks) next.tracks = []
+  const found = next.tracks.find(t => t.instrument?.type === 'kit' && t.instrument.kitId === 'default-909')
+  if (found) { found.clips ??= []; return found }
+  const track = {
+    id: 'track-909-migrated', name: '909', type: 'midi', mixerChannelId: 'channel-909-migrated',
+    clips: [], effects: [], instrument: { type: 'kit', kitId: 'default-909' }
+  }
+  next.tracks.push(track)
+  if (!next.mixer) next.mixer = { channels: [], master: { volume: 0.85 } }
+  if (!next.mixer.channels) next.mixer.channels = []
+  next.mixer.channels.push({ id: track.mixerChannelId, trackId: track.id, volume: 1, pan: 0, mute: false, solo: false, sends: {} })
+  return track
 }
 
 // ---------------------------------------------------------------------------
@@ -988,138 +1056,6 @@ export function LoadRackPatch(rackId, rackData) {
     },
     undo(state) { return state }
   }
-}
-
-// ---------------------------------------------------------------------------
-// TR-909 pattern bars (specs/tr-909-pattern-bars.md)
-//
-// state.patterns[patternId] = { id, name, currentBar, chain, bars[] }
-// Each bar holds its own scale/shuffle/flam/lastStep/totalAccent and a
-// lanes map keyed by INSTRUMENTS id. `chain` is a list of indices into
-// `bars`, so a bar can repeat without duplicating its lanes.
-// ---------------------------------------------------------------------------
-
-const BAR_PARAM_KEYS = new Set(['scale', 'shuffle', 'flam', 'lastStep', 'totalAccent'])
-
-function makeStep() {
-  return { on: false, velocity: 0.85, accent: false, flam: false }
-}
-
-export function makeBar() {
-  return {
-    id: genId('bar'),
-    scale: '1/16',
-    shuffle: 0,
-    flam: 0.18,
-    lastStep: 16,
-    totalAccent: 0.45,
-    lanes: Object.fromEntries(INSTRUMENTS.map(inst => [
-      inst.id,
-      Array.from({ length: 16 }, makeStep)
-    ]))
-  }
-}
-
-export function makePattern909(id) {
-  return {
-    id,
-    name: '909',
-    currentBar: 0,
-    chain: [0],
-    bars: [makeBar()]
-  }
-}
-
-// Chain cursor wraparound — pure, used by playback and by tests.
-export function nextChainPos(pos, chainLength) {
-  if (chainLength <= 0) return 0
-  return (pos + 1) % chainLength
-}
-
-// Clone state, ensure the pattern exists (creating it via makePattern909 if
-// absent), mutate it, return the new state. Mirrors rackCommand above.
-function patternCommand(label, patternId, mutate) {
-  return {
-    label,
-    execute(state) {
-      const next = JSON.parse(JSON.stringify(state))
-      if (!next.patterns) next.patterns = {}
-      if (!next.patterns[patternId]) next.patterns[patternId] = makePattern909(patternId)
-      mutate(next.patterns[patternId], next)
-      return next
-    },
-    undo(state) { return state }
-  }
-}
-
-export function SetPatternStep(patternId, barIndex, instrumentId, stepIndex, patch) {
-  return patternCommand('Set step', patternId, pattern => {
-    const bar = pattern.bars[barIndex]
-    if (!bar) return
-    const lane = bar.lanes[instrumentId]
-    if (!lane || !lane[stepIndex]) return
-    Object.assign(lane[stepIndex], patch)
-  })
-}
-
-export function SetBarParam(patternId, barIndex, key, value) {
-  return patternCommand('Set bar param', patternId, pattern => {
-    if (!BAR_PARAM_KEYS.has(key)) return
-    const bar = pattern.bars[barIndex]
-    if (!bar) return
-    bar[key] = value
-  })
-}
-
-export function AddBar(patternId, { copyFrom = null } = {}) {
-  return patternCommand('Add bar', patternId, pattern => {
-    let bar
-    if (copyFrom !== null && pattern.bars[copyFrom]) {
-      bar = JSON.parse(JSON.stringify(pattern.bars[copyFrom]))
-      bar.id = genId('bar')
-    } else {
-      bar = makeBar()
-    }
-    pattern.bars.push(bar)
-    pattern.chain.push(pattern.bars.length - 1)
-  })
-}
-
-export function RemoveBar(patternId, barIndex) {
-  return patternCommand('Remove bar', patternId, pattern => {
-    if (pattern.bars.length <= 1) return
-    if (barIndex < 0 || barIndex >= pattern.bars.length) return
-    pattern.bars.splice(barIndex, 1)
-    pattern.chain = pattern.chain
-      .filter(i => i !== barIndex)
-      .map(i => (i > barIndex ? i - 1 : i))
-    if (!pattern.chain.length) pattern.chain = [0]
-    if (pattern.currentBar >= pattern.bars.length) pattern.currentBar = pattern.bars.length - 1
-    else if (pattern.currentBar > barIndex) pattern.currentBar -= 1
-  })
-}
-
-export function SetCurrentBar(patternId, barIndex) {
-  return patternCommand('Set current bar', patternId, pattern => {
-    if (barIndex < 0 || barIndex >= pattern.bars.length) return
-    pattern.currentBar = barIndex
-  })
-}
-
-export function SetChain(patternId, chain) {
-  return patternCommand('Set chain', patternId, pattern => {
-    pattern.chain = [...chain]
-  })
-}
-
-export function ClearBar(patternId, barIndex) {
-  return patternCommand('Clear bar', patternId, pattern => {
-    const bar = pattern.bars[barIndex]
-    if (!bar) return
-    for (const instId of Object.keys(bar.lanes)) {
-      bar.lanes[instId] = Array.from({ length: bar.lanes[instId].length }, makeStep)
-    }
-  })
 }
 
 // ---------------------------------------------------------------------------

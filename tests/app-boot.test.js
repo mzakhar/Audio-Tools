@@ -110,7 +110,7 @@ describe('app boots', () => {
   })
 
   it('switches views by attribute, not inline display', () => {
-    for (const view of ['arrange', 'rack', 'tr909', 'pads', 'synth']) {
+    for (const view of ['arrange', 'rack', 'sequencer', 'pads', 'synth']) {
       document.querySelector(`.tool-btn[data-tool="${view}"]`).click()
       expect(document.getElementById('main').dataset.view).toBe(view)
     }

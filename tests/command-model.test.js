@@ -25,8 +25,8 @@ describe('commandItems', () => {
     expect(find(open, 'add-midi-track').enabled).toBe(true)
   })
 
-  it('disables play only on the 909 view, which owns its own transport', () => {
-    expect(find(commandItems({ mode: 'tr909' }), 'play').enabled).toBe(false)
+  it('enables play on every view (each drives its own engine)', () => {
+    expect(find(commandItems({ mode: 'sequencer' }), 'play').enabled).toBe(true)
     expect(find(commandItems({ mode: 'synth' }), 'play').enabled).toBe(true)
     expect(find(commandItems({ mode: 'arrange' }), 'play').enabled).toBe(true)
     expect(find(commandItems({ mode: 'rack' }), 'play').enabled).toBe(true)

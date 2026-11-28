@@ -283,6 +283,6 @@ describe('migrate — presets field', () => {
     const next = migrate(v6)
     expect(next.presets).toEqual([])
     expect(next.version).toBe(CURRENT_VERSION)
-    expect(CURRENT_VERSION).toBe(7)
+    expect(CURRENT_VERSION).toBe(8)
   })
 })

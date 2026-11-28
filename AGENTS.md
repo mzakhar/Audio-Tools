@@ -25,25 +25,30 @@ load order to respect — import what you need.
   initialized on a user gesture via `AudioEngine.init()`. All voice output
   connects to `AudioEngine.getMasterInput()`. Chain:
   `masterGain → dryGain + reverbSend → convolver → premaster → compressor → destination`.
-- **`Palettes`** — five palettes (`classic`, `fm`, `drum`, `tr909`, `pad`). Each
+- **`Palettes`** — four palettes (`classic`, `fm`, `drum`, `pad`). Each
   has `params{}`, `knobs[]`, `selectors[]`, and
   `createVoice(ctx, output, freq, vel, time) → { stop(t) }`. The drum palette
   additionally has `createDrumVoice(ctx, output, drumIndex, vel, time)`
-  (indices 0–3 = kick/snare/hihat/clap). `tr909` is the 909 editor's transport,
-  not a playable voice — `app.js` filters it out of instrument pickers.
+  (indices 0–3 = kick/snare/hihat/clap). The 909 sound lives on as the `kit`
+  instrument's voice engine (`drums/tr909-kit.js`); the 909 view is retired.
 - **`Keyboard`** — renders a 25-key piano (MIDI 48–72). Fires `'note-on'` /
   `'note-off'` CustomEvents on `document` with `{ detail: { note } }`. Handles
   mouse, touch, and PC keyboard input.
-- **`Sequencer`** — 16-step lookahead scheduler over `tracks[]`, each
-  `{ paletteKey, drumIndex, note, steps[] }`. `setTimeout` at 25 ms with 100 ms
-  lookahead; playhead uses `requestAnimationFrame` against `stepTimes[]`.
+- **Sequencer view (F4)** — `components/sequencer-view.js` (shell) over
+  `sequencer/step-grid.js` (pure). A step grid over the armed MIDI track's
+  pattern clip: `loopClipOf(track)` (the same loop clip the Pads view records
+  into — one pattern store), else the first MIDI clip, else a loop clip created
+  on the first click. Kit tracks show their pads (banks A–D), melodic tracks one
+  octave of pitches. Edits are store commands (one undo step per click); Play
+  runs a `createLoopPlayer` through the track's instrument and mixer channel. The
+  synth page has no sequencer of its own; global Play there runs the same loop.
 - **`Recorder`** — taps the `compressor` output through an `AudioWorkletNode`
   during recording, encodes interleaved stereo 16-bit PCM into a RIFF WAV, and
   triggers a browser download on stop.
 - **`app.js`** — wires everything together. Entry point is `boot()`, called on
   `DOMContentLoaded`.
 
-`ProjectStore` schema is at **version 7**, with `migrate()` in
+`ProjectStore` schema is at **version 8**, with `migrate()` in
 `src/renderer/js/store/ProjectStore.js` (`CURRENT_VERSION` at line 16). Bump both
 together and add a migration step; never renumber an existing one.
 
@@ -199,8 +204,9 @@ inserts an `AudioWorkletNode` between, then restores on `stop()`. Always
 is best-effort and recording is unavailable there. Nothing else may depend on
 the worklet.
 
-**Sequencer tracks:** drum tracks use `drumIndex` (0–3); melodic tracks use
-`note` (MIDI number). `track.paletteKey === 'drum'` decides which is active.
+**Patterns are MIDI clips.** There is no `state.patterns`; v8 migration turned
+old 909 patterns into a clip on a `default-909` kit track (accent folded into
+velocity, flam/shuffle dropped).
 
 **Secure context:** the LAN route is plain HTTP, so anything gated on
 `window.isSecureContext` (AudioWorklet, MediaDevices, Clipboard,

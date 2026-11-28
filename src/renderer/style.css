@@ -3,10 +3,9 @@
 @import './styles/base.css';
 @import './styles/rack.css';
 @import './styles/synth.css';
-@import './styles/tr909.css';
+@import './styles/sequencer.css';
 @import './styles/pads.css';
 @import './styles/lessons.css';
-@import './styles/sequencer.css';
 @import './styles/util.css';
 @import './styles/shell.css';
 @import './styles/arrange.css';
