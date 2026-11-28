@@ -12,6 +12,7 @@ import { safeOpenUrl } from '../shared/music-discovery/contracts.js'
 import { loadFreesound, saveFreesound } from './music-discovery/freesound-connection.js'
 import { freesoundPreviewUrl } from './music-discovery/freesound.js'
 import { readFm1Flash, writeFm1Flash, createProjectDirs } from './fm1-flash-files.js'
+import { readSample, writeSample, listSamples } from './project-samples.js'
 import { loadFm1Catalog, importFm1Catalog } from './fm1-catalogs.js'
 import { downloadFm1Firmware } from '../shared/fm1-download.js'
 
@@ -190,6 +191,9 @@ ipcMain.handle('fs:saveRecording', async (_event, projectDir, buffer, filename) 
 
 ipcMain.handle('fs:writeFm1Flash', (_event, projectDir, name, bytes) => writeFm1Flash(projectDirs.check(projectDir), name, bytes))
 ipcMain.handle('fs:readFm1Flash', (_event, projectDir, name) => readFm1Flash(projectDirs.check(projectDir), name))
+ipcMain.handle('fs:writeSample', (_event, projectDir, id, bytes) => writeSample(projectDirs.check(projectDir), id, bytes))
+ipcMain.handle('fs:readSample', (_event, projectDir, id) => readSample(projectDirs.check(projectDir), id))
+ipcMain.handle('fs:listSamples', (_event, projectDir) => listSamples(projectDirs.check(projectDir)))
 
 ipcMain.handle('fs:importRackPatch', async () => {
   const { filePaths, canceled } = await dialog.showOpenDialog({ filters: [{ name: 'Synth Rack Patch', extensions: ['synthrack'] }], properties: ['openFile'] })

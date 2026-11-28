@@ -16,6 +16,8 @@ export function validateProjectPath(projectRoot, relativePath) {
 
 // The one name shape main/fm1-flash-files.js accepts (mirrored so the browser adapter refuses the same names).
 export const FM1_FLASH_NAME = /^[\w-]+\.flash$/
+// Pad sample id (user-samples.js sampleIdOf), mirrored from main/project-samples.js.
+export const SAMPLE_ID = /^smp-[0-9a-f]{16}-\d+$/
 
 // ---------------------------------------------------------------------------
 // Browser implementation (File System Access API)
@@ -108,6 +110,48 @@ const BrowserAdapter = {
     return new Uint8Array(await (await handle.getFile()).arrayBuffer())
   },
 
+  // Pad samples: <folder>/samples/<sampleId>.bin (content-addressed, so rewriting is harmless).
+  async writeSample(dirHandle, id, bytes) {
+    if (!dirHandle) throw new Error('no-folder')
+    if (!SAMPLE_ID.test(id)) throw new Error('Invalid sample id')
+    const dir = await dirHandle.getDirectoryHandle('samples', { create: true })
+    const handle = await dir.getFileHandle(`${id}.bin`, { create: true })
+    const writable = await handle.createWritable()
+    try {
+      await writable.write(bytes)
+      await writable.close()
+    } catch (e) {
+      await writable.abort?.().catch(() => {})
+      throw e
+    }
+  },
+
+  /** The sample bytes, or null when the file (or samples/) does not exist. */
+  async readSample(dirHandle, id) {
+    if (!dirHandle) throw new Error('no-folder')
+    if (!SAMPLE_ID.test(id)) throw new Error('Invalid sample id')
+    try {
+      const handle = await (await dirHandle.getDirectoryHandle('samples')).getFileHandle(`${id}.bin`)
+      return new Uint8Array(await (await handle.getFile()).arrayBuffer())
+    } catch (e) {
+      if (e?.name === 'NotFoundError') return null
+      throw e
+    }
+  },
+
+  /** Ids present in samples/ (empty when it does not exist). */
+  async listSamples(dirHandle) {
+    if (!dirHandle) throw new Error('no-folder')
+    let dir
+    try { dir = await dirHandle.getDirectoryHandle('samples') } catch (e) {
+      if (e?.name === 'NotFoundError') return []
+      throw e
+    }
+    const ids = []
+    for await (const name of dir.keys()) if (name.endsWith('.bin') && SAMPLE_ID.test(name.slice(0, -4))) ids.push(name.slice(0, -4))
+    return ids
+  },
+
   async importRackPatch() {
     const [handle] = await window.showOpenFilePicker({
       multiple: false,
@@ -178,6 +222,22 @@ const ElectronAdapter = {
     if (!projectDir) throw new Error('no-folder')
     const bytes = await window.electronFS.readFm1Flash(projectDir, name)
     return bytes ? new Uint8Array(bytes) : null
+  },
+
+  async writeSample(projectDir, id, bytes) {
+    if (!projectDir) throw new Error('no-folder')
+    return window.electronFS.writeSample(projectDir, id, bytes)
+  },
+
+  async readSample(projectDir, id) {
+    if (!projectDir) throw new Error('no-folder')
+    const bytes = await window.electronFS.readSample(projectDir, id)
+    return bytes ? new Uint8Array(bytes) : null
+  },
+
+  async listSamples(projectDir) {
+    if (!projectDir) throw new Error('no-folder')
+    return window.electronFS.listSamples(projectDir)
   },
 
   async importRackPatch() {
