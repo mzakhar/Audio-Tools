@@ -59,6 +59,11 @@ describe('routeChannel', () => {
     it('goes to the kit when nothing claims it', () => {
       expect(routeMidiEvent([syn, kit], ev)).toEqual(['k'])
     })
+    it('prefers the pads track over the first kit, ignoring a stale id', () => {
+      const pads = { id: 'p', instrument: { type: 'kit' } }
+      expect(routeMidiEvent([syn, kit, pads], { ...ev, padsTrackId: 'p' })).toEqual(['p'])
+      expect(routeMidiEvent([syn, kit], { ...ev, padsTrackId: 'gone' })).toEqual(['k'])
+    })
     it('explicit device binding wins via routeChannel', () => {
       expect(routeMidiEvent([{ ...syn, midiDevice: 'pad' }, kit], ev)).toEqual(['s'])
     })
