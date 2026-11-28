@@ -6,6 +6,9 @@ const catalog = packageUrl => ({ entries: [{ id: 'one', packageUrl }] })
 const ok = bytes => new Response(bytes)
 
 describe('FM-1 node downloader', () => {
+  it('explains when a catalog package has disappeared', async () => {
+    await expect(downloadFm1Firmware('one', catalog(url), { fetchFn: async () => new Response(null, { status: 404 }) })).rejects.toThrow('check the source for a newer version')
+  })
   it('accepts only catalog entries and allowlisted redirect hosts', async () => {
     const fetchFn = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/file' } }))
     await expect(downloadFm1Firmware('missing', catalog(url), { fetchFn })).rejects.toThrow('Unknown firmware')

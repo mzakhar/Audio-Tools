@@ -21,7 +21,7 @@ This is a compatibility target, not a claim that every existing or future packag
 | 4 — Project persistence and portability | **built 2026-11-28** | Exact firmware and per-track flash restore safely; missing assets recover. |
 | 5 — Offline bounce and transport | planned | Mixed projects bounce without silent omissions; supported sync is explicit. |
 | 6 — Compatibility and release | planned | Real environment tests, licensing review and user documentation pass. |
-| 7 — Download firmware from its source | in progress | One-click install of catalog firmware in Electron and on the HTTPS host, verified like a manual import. |
+| 7 — Download firmware from its source | **built and deployed 2026-11-28** | One-click install of catalog firmware in Electron and on the HTTPS host, verified like a manual import. |
 
 Update this table and decisions after each completed phase. Phase 0 is a gate: no implementation architecture should be represented as verified before it passes.
 
@@ -195,7 +195,7 @@ Implement offline emulator stepping and PCM integration; add optional clock only
 
 Run unit/integration tests, `npm test`, `npm run build`, Electron, HTTPS and LAN smoke tests; document limitations and hardware-specific firmware results. Audit licenses/notices and source offers. Update user guide, catalog provenance and phase table. Release only after project data recovery and audio capture are demonstrated.
 
-### 7 — Download firmware from its source (implementation in progress 2026-11-28)
+### 7 — Download firmware from its source (built and deployed 2026-11-28)
 
 Install a catalog firmware with one click instead of download-then-import. Approved by the owner as a deliberate
 network change; it replaces the earlier "no runtime download" rule for this one path only.
@@ -222,7 +222,9 @@ network change; it replaces the earlier "no runtime download" rule for this one 
   the service route, IPC refuses unknown entry ids, LAN message, no renderer fetch to any non-same-origin URL.
 - **Deploy:** discovery service image/route change in this repo plus the fleet pin; no new secrets.
 
-Implementation notes: HTTPS supports seed catalog entries only; Electron supports catalogs imported through its native import flow. Previously imported catalogs must be re-imported to enable desktop downloads. The hosted service streams downloads and terminates interrupted transfers. Deployment and environment smoke tests remain pending.
+Implementation notes: HTTPS supports seed catalog entries only; Electron supports catalogs imported through its native import flow. Previously imported catalogs must be re-imported to enable desktop downloads. The hosted service streams downloads and terminates interrupted transfers. Deployed 2026-11-28: renderer and discovery images from 5ffe8cb pinned by fleet PR 100; both pods rolled out and the live renderer contains the endpoint. A real upstream package passed hash and FWSC validation. Electron smoke passed in an isolated profile: PULHRA downloaded and installed through the UI and remained installed after reload. LAN browser smoke showed the manual-import explanation and no download button. Deployed service rejects missing Access credentials; public HTTPS redirects to Access. Authenticated HTTPS Chrome smoke passed: PULHRA installed through the deployed Access-protected service and its row showed Runs upstream.
+
+Library follow-up: Download and install shares the import button row. Installed rows offer Use & play, assigning the firmware to the armed MIDI track and opening its device; selecting the same firmware preserves the track's device state. JIANT's stale V10.7.23 package returned 404; the seed now pins the Hub's V10.8.73 package and verified hash, marked untested. Hub versioned links can disappear again; 404 now directs users to the source.
 
 ## Non-goals and unresolved decisions
 

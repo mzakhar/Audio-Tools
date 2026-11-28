@@ -1181,6 +1181,15 @@ async function openFm1Library() {
       toast: message => { showToast(message); refreshFm1Cache() },
       // Firmware added or removed: the armed FM-1 track's device may now boot (or must stop).
       onChange: () => { _prewarmSig = null; prewarmArmed() },
+      onUse: firmwareHash => {
+        const track = ensureMidiTrack()
+        if (!track) return
+        if (track.instrument?.type !== 'fm1' || track.instrument.firmwareHash !== firmwareHash) {
+          ProjectStore.dispatch(SetTrackInstrument(track.id, fm1Descriptor({ firmwareHash })))
+        }
+        closeDialog('fm1-library-dialog')
+        openFm1Device(track.id).catch(error => { console.warn(error); showToast('Could not open the FM-1 device') })
+      },
       pickFile: () => pickFile('.fwsc'),
       pickCatalogFile: () => pickFile('.json')
     })
