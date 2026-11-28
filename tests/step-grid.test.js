@@ -54,9 +54,11 @@ describe('step grid maths', () => {
     expect([...cells]).toEqual([['36:0', 0.5], ['38:4', 0.8]])
   })
 
-  it('toggles: an empty cell adds a one-step note, a lit one removes every note in it', () => {
+  it('toggles: an empty cell adds a one-step note, removes only a note at the cell start', () => {
     const notes = [note('a', 36, 0), note('b', 36, 0.1), note('c', 38, 0)]
-    expect(toggleStep(notes, { pitch: 36, step: 0, stepBeats: 0.25, id: 'new' })).toEqual({ remove: ['a', 'b'], add: null })
+    expect(toggleStep(notes, { pitch: 36, step: 0, stepBeats: 0.25, id: 'new' })).toEqual({ remove: ['a'], add: null })
+    expect(toggleStep([notes[1]], { pitch: 36, step: 0, stepBeats: 0.25, id: 'new' }).add.startBeat).toBe(0)
+    expect(activeCells([note('x', 36, 0, 0.9), note('y', 36, 0.1, 0.3)], 0.25, 4).get('36:0')).toBe(0.9)
     expect(toggleStep(notes, { pitch: 36, step: 3, stepBeats: 0.25, id: 'new' }))
       .toEqual({ remove: [], add: { id: 'new', pitch: 36, startBeat: 0.75, duration: 0.25, velocity: 0.8 } })
     expect(toggleStep(undefined, { pitch: 60, step: 1, stepBeats: 0.5, id: 'x', velocity: 1 }).add)

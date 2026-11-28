@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import ProjectStore, { AddTrack, SetTrackInstrument } from '../src/renderer/js/store/ProjectStore.js'
+import ProjectStore, { AddTrack, SetTrackInstrument, AddClip } from '../src/renderer/js/store/ProjectStore.js'
 import { SequencerView } from '../src/renderer/js/components/sequencer-view.js'
 import { kitFor } from '../src/renderer/js/pads/kit.js'
 
@@ -64,6 +64,21 @@ describe('SequencerView', () => {
     expect(clip().duration).toBe(8)
     expect(ProjectStore.getState().pads.loopBars).toBe(2)   // the Pads view shares the loop clip
     expect(view.container.querySelectorAll('.seq-row:first-child .seq-cell')).toHaveLength(32)
+  })
+
+  it('shows a non-loop clip length in whole bars and refreshes when meter changes', () => {
+    ProjectStore.dispatch(AddClip('t1', { id: 'plain', type: 'midi', startBeat: 0, duration: 5, notes: [] }))
+    const bars = view.el.bars
+    expect(bars.value).toBe('2')
+    expect(bars.selectedOptions[0].textContent).toContain('5 beats')
+    expect([...bars.options].every(o => Number.isInteger(Number(o.value)))).toBe(true)
+    view.deps.beatsPerBar = () => 3
+    view.refresh()
+    expect(bars.selectedOptions[0].textContent).toContain('5 beats')
+    bars.value = '4'
+    bars.dispatchEvent(new Event('change'))
+    expect(clip().duration).toBe(12)
+    expect(ProjectStore.getState().pads.loopBars).toBe(2)
   })
 
   it('shows pitch rows for a melodic track', () => {

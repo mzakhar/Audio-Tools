@@ -521,9 +521,11 @@ function packState(instrument) {
 }
 
 function addMidiTrack(name = 'MIDI', instrument) {
-  ProjectStore.dispatch(AddTrack('midi', name))
+  const trackId = `seq-track-${Date.now().toString(36)}-${++_seqIdSeq}`
+  const add = AddTrack('midi', name, { trackId })
+  if (instrument) ProjectStore.dispatchBatch([add, SetTrackInstrument(trackId, instrument)], 'Add MIDI track')
+  else ProjectStore.dispatch(add)
   const track = ProjectStore.getState().tracks.at(-1)
-  if (track && instrument) ProjectStore.dispatch(SetTrackInstrument(track.id, instrument))
   if (track) _midiTargetTrackId = track.id
   refreshHot()
   syncMixerStrips(ProjectStore.getState())
@@ -635,7 +637,7 @@ function disposeSeqPlayer() {
 
 // ponytail: notes are sent at their audio time with no FM-1 lead (the old step
 // sequencer had one); add a lead to createLoopPlayer if FM-1 patterns land late.
-function sequencerPlayNote(note, velocity, time) {
+function sequencerPlayNote(note, velocity, time, duration) {
   const ctx = AudioEngine.getContext()
   const track = _hot.byId.get(_hot.armedId)
   if (!ctx || !track) return
@@ -659,7 +661,7 @@ function sequencerPlayNote(note, velocity, time) {
     if (!play) return
     _seqPlayer = { sig, play, packInstruments }
   }
-  try { _seqPlayer.play({ pitch: note, velocity }, time, time + SEQ_GATE) } catch (err) {}
+  try { _seqPlayer.play({ pitch: note, velocity }, time, time + (track.instrument?.type === 'kit' ? SEQ_GATE : duration ?? SEQ_GATE)) } catch (err) {}
 }
 
 const seqClip = () => gridClipOf(_hot.byId.get(_hot.armedId))
@@ -671,9 +673,9 @@ function startSeqLoop() {
 }
 
 function stopSeqLoop() {
-  if (!_seqLoop?.isPlaying()) return
-  _seqLoop.stop()
+  _seqLoop?.stop()
   _seqPlayer?.play.panic?.()
+  disposeSeqPlayer()
   _seqView?.setPlaying(false)
 }
 
@@ -1996,6 +1998,7 @@ function switchMode(mode) {
   if (mode !== 'pads' && (_loopPlayer?.isPlaying() || _padsSession?.hasPass())) stopPadsLoop()
   if (mode === 'arrange' || mode === 'pads') stopSeqLoop()
   _padsView?.setActive(mode === 'pads')
+  _seqView?.setPlaying(!!_seqLoop?.isPlaying())
   _seqView?.setActive(mode === 'sequencer')
   syncTransportPressed()
   if (mode === 'arrange') {
@@ -2085,6 +2088,7 @@ function initProjectCommands() {
     disposeLiveInstruments()
     disposeFm1()
     resetPadsForNewProject()
+    stopSeqLoop()
     ProjectStore.reset()
     AudioStore.reset()
     AudioStore.setProjectDir(handle)
@@ -2114,6 +2118,7 @@ function initProjectCommands() {
     disposeLiveInstruments()
     disposeFm1()
     resetPadsForNewProject()
+    stopSeqLoop()
     // folder first: the load notification prewarms the armed FM-1 track, which reads its saved state from it
     AudioStore.reset()
     AudioStore.setProjectDir(handle)

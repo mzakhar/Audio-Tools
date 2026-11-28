@@ -39,18 +39,18 @@ export function activeCells(notes, stepBeats, clipBeats) {
   const out = new Map()
   for (const note of notes ?? []) {
     if (note.startBeat < 0 || note.startBeat >= clipBeats) continue
-    out.set(`${note.pitch}:${stepOf(note.startBeat, stepBeats)}`, note.velocity ?? DEFAULT_VELOCITY)
+    const key = `${note.pitch}:${stepOf(note.startBeat, stepBeats)}`
+    out.set(key, Math.max(out.get(key) ?? 0, note.velocity ?? DEFAULT_VELOCITY))
   }
   return out
 }
 
 /**
- * A click on (pitch, step): returns the edit as data. A lit cell removes every
- * note of that pitch in it; an empty one adds a one-step note.
+ * A click on (pitch, step): returns the edit as data. Only a note at the cell start is removed; otherwise a one-step note is added.
  */
 export function toggleStep(notes, { pitch, step, stepBeats, id, velocity = DEFAULT_VELOCITY }) {
-  const hits = (notes ?? []).filter(n => n.pitch === pitch && stepOf(n.startBeat, stepBeats) === step)
-  if (hits.length) return { remove: hits.map(n => n.id), add: null }
+  const hit = (notes ?? []).find(n => n.pitch === pitch && n.startBeat === step * stepBeats)
+  if (hit) return { remove: [hit.id], add: null }
   return { remove: [], add: { id, pitch, startBeat: step * stepBeats, duration: stepBeats, velocity } }
 }
 

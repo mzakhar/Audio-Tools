@@ -15,7 +15,7 @@ function rig({ notes = [], bpm = 120, metronome = true } = {}) {
     beatsPerBar: () => 4,
     loopBeats: () => 4,
     notes: () => notes,
-    playHit: (pitch, vel, time) => hits.push({ pitch, vel, time }),
+    playHit: (pitch, vel, time, duration) => hits.push({ pitch, vel, time, duration }),
     playClick: (accent, time) => clicks.push({ accent, time }),
     metronome: () => metronome,
     onWrap: k => wraps.push(k),
@@ -35,6 +35,15 @@ describe('loop player', () => {
     expect(r.hits[0].time).toBeCloseTo(10.05 + 0.5, 6)   // beat 1
     expect(r.hits[1].time).toBeCloseTo(10.05 + 2.5, 6)   // beat 5 = next loop
     expect(r.hits[0]).toMatchObject({ pitch: 36, vel: 0.5 })
+  })
+
+  it('passes note duration in seconds at the current tempo', () => {
+    const r = rig({ notes: [{ pitch: 60, startBeat: 0, duration: 2 }] })
+    r.player.start()
+    expect(r.hits[0].duration).toBe(1)
+    r.setBpm(60)
+    r.run(4.1)
+    expect(r.hits.at(-1).duration).toBe(2)
   })
 
   it('clicks every beat, accent on the bar downbeat', () => {

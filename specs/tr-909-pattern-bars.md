@@ -1,6 +1,6 @@
 # TR-909 — Pattern bars and bar chaining
 
-> **Retired (2026-11-28).** The 909 Rhythm Composer view and `state.patterns` were removed in favour of the generic F4 Sequencer view (`specs/pads-gap-analysis.md` §5). The 909 voice engine (`drums/tr909-kit.js`) remains as the `kit` instrument. Schema v8 migrates old patterns to MIDI clips. Kept for history only.
+> **Retired (2026-11-28).** The 909 Rhythm Composer view and `state.patterns` were removed in favour of the generic F4 Sequencer view (`specs/pads-gap-analysis.md` §5). The 909 voice engine (`drums/tr909-kit.js`) remains as the `kit` instrument. Schema v8 migrates old patterns to MIDI clips; the first becomes the kit loop when none exists, lengths round up to bars, and accents become velocity 1. Kept for history only.
 
 Status: spec, not built. Supersedes the dead `Pattern` dropdown at
 `src/renderer/js/components/tr909-view.js:69`.

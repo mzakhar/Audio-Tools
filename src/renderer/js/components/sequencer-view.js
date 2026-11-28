@@ -81,7 +81,7 @@ export class SequencerView {
     if (!track) return
     const duration = bars * this.deps.beatsPerBar()
     if (!clip) {
-      ProjectStore.dispatch(AddClip(track.id, { id: this.deps.newId(), type: 'midi', name: 'Pattern', loop: true, startBeat: 0, duration, notes: [] }))
+      ProjectStore.dispatchBatch([AddClip(track.id, { id: this.deps.newId(), type: 'midi', name: 'Pattern', loop: true, startBeat: 0, duration, notes: [] }), SetPadsSettings({ loopBars: bars })], 'Pattern length')
       return
     }
     const cmds = [TrimClip(track.id, clip.id, clip.offset ?? 0, duration)]
@@ -151,7 +151,7 @@ export class SequencerView {
     if (!this.active || !this.el) return
     const m = this._model()
     const tracks = this.deps.getTracks()
-    const sig = JSON.stringify([m.track?.id, m.clip?.notes, m.clipBeats, m.stepBeats, m.rows, tracks.map(t => [t.id, t.name])])
+    const sig = JSON.stringify([m.track?.id, m.clip?.notes, m.clipBeats, m.clip?.loop, this.deps.beatsPerBar(), m.stepBeats, m.rows, tracks.map(t => [t.id, t.name])])
     if (sig === this._sig) return
     this._sig = sig
 
@@ -164,10 +164,9 @@ export class SequencerView {
     this.el.octave.hidden = m.isKit || !m.track
     this.el.banks.forEach((btn, i) => btn.setAttribute('aria-pressed', String(i === this.bank)))
     this.el.octLabel.value = `${pitchName(this.low)}–${pitchName(this.low + 11)}`
-    const bars = m.clipBeats / this.deps.beatsPerBar()
-    if (!LENGTH_BARS.includes(bars) && !this.el.bars.querySelector(`option[value="${bars}"]`)) {
-      this.el.bars.insertAdjacentHTML('beforeend', `<option value="${bars}">${bars}</option>`)
-    }
+    const bars = Math.max(1, Math.ceil(m.clipBeats / this.deps.beatsPerBar()))
+    const options = [...new Set([...LENGTH_BARS, bars])].sort((a, b) => a - b)
+    this.el.bars.innerHTML = options.map(n => `<option value="${n}">${n}${n === bars && m.clipBeats !== bars * this.deps.beatsPerBar() ? ` (${m.clipBeats} beats)` : ''}</option>`).join('')
     this.el.bars.value = String(bars)
     if (!m.track) { this.el.grid.innerHTML = ''; return }
 

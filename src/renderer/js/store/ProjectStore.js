@@ -84,7 +84,8 @@ export function migrate(projectJson) {
     for (const track of next.tracks || []) {
       const instrument = track.instrument
       if (instrument?.type !== 'palette') continue
-      if (!Palettes[instrument.paletteKey]) instrument.paletteKey = 'classic'
+      if (!Palettes[instrument.paletteKey] && instrument.paletteKey !== 'tr909') instrument.paletteKey = 'classic'
+      if (instrument.paletteKey === 'tr909') continue
       const declared = paletteParamKeys(instrument.paletteKey)
       const defaults = paletteDefaults(instrument.paletteKey)
       const existing = instrument.params || {}
@@ -106,25 +107,30 @@ export function migrate(projectJson) {
     // kit track. Lossy by design — flam and shuffle are dropped, accent folds
     // into velocity. Empty patterns (any project that only opened the view) are
     // skipped so no spurious track appears.
+    for (const preset of next.presets) if (preset.paletteKey === 'tr909') preset.paletteKey = 'drum'
+    for (const track of next.tracks || []) {
+      if (track.paletteKey === 'tr909' || (track.instrument?.type === 'palette' && track.instrument.paletteKey === 'tr909')) {
+        track.instrument = { type: 'kit', kitId: 'default-909' }
+        if (track.paletteKey === 'tr909') track.paletteKey = 'drum'
+      }
+    }
     for (const [key, pattern] of Object.entries(next.patterns || {})) {
       const notes = patternNotes(pattern)
       if (!notes.length) continue
       const track = migratedKitTrack(next)
-      const startBeat = Math.max(0, ...track.clips.map(c => (c.startBeat ?? 0) + (c.duration ?? 0)))
+      const loop = !track.clips.some(c => c.type === 'midi' && c.loop)
+      const startBeat = loop ? 0 : Math.max(0, ...track.clips.map(c => (c.startBeat ?? 0) + (c.duration ?? 0)))
+      const beatsPerBar = next.beatsPerBar || next.timeSignature?.[0] || 4
       const id = `clip-909-${key}`
-      track.clips.push({
-        id, type: 'midi', name: pattern.name || '909', startBeat,
-        duration: patternBeats(pattern),
+      const clip = {
+        id, type: 'midi', name: pattern.name || '909', startBeat, ...(loop ? { loop: true } : {}),
+        duration: Math.ceil(patternBeats(pattern) / beatsPerBar) * beatsPerBar,
         notes: notes.map((note, i) => ({ ...note, id: `${id}-n${i}` }))
-      })
+      }
+      if (loop) track.clips.unshift(clip)
+      else track.clips.push(clip)
     }
     delete next.patterns
-    for (const track of next.tracks || []) {
-      const instrument = track.instrument
-      if (instrument?.type === 'palette' && instrument.paletteKey === 'tr909') {
-        track.instrument = { type: 'palette', paletteKey: 'classic', params: paletteDefaults('classic') }
-      }
-    }
     next.version = 8
   }
   return next
@@ -149,8 +155,7 @@ function patternNotes(pattern) {
       if (pitch === undefined) continue
       ;(steps || []).forEach((step, i) => {
         if (!step?.on || i >= lastStep) return
-        const accent = step.accent ? (bar.totalAccent ?? 0) * 0.25 : 0
-        notes.push({ pitch, startBeat: offset + i * stepBeats, duration: stepBeats, velocity: Math.min(1, (step.velocity ?? 0.85) + accent) })
+        notes.push({ pitch, startBeat: offset + i * stepBeats, duration: stepBeats, velocity: step.accent ? 1 : 0.7 })
       })
     }
     offset += barBeats(bar)
