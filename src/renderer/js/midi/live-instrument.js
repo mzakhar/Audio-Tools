@@ -122,7 +122,9 @@ export function instrumentFor(instrument, { palettes, ctx, output, racks, kits, 
     const kit = kitFor(instrument.kitId, kits)
     // Perf (knob layer) is read live, so a knob detent never rebuilds the instrument.
     const perfFor = getKits ? note => kitFor(instrument.kitId, getKits())?.slots?.[note]?.perf : undefined
-    return kit ? kitInstrument(kit, { ctx, output, perfFor, sampleStore: userSampleStoreFor?.(ctx) }) : null
+    // Instrument slots build through this same factory. No fm1Sessions: an FM-1 is one device per track, never a pad.
+    const buildInstrument = (descriptor, key) => instrumentFor(descriptor, { palettes, ctx, output, racks, kits, getKits, mountRack, packFor, sampleStoreFor, userSampleStoreFor, onStatus, trackId: key })
+    return kit ? kitInstrument(kit, { ctx, output, perfFor, sampleStore: userSampleStoreFor?.(ctx), buildInstrument, key: trackId || 'kit' }) : null
   }
 
   if (instrument.type === 'fm1') {

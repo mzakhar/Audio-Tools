@@ -155,12 +155,13 @@ describe('pads view', () => {
 
   it('bank tabs relabel pads and emit banked notes; flashPad in another bank switches', () => {
     mount({ getKit: () => ({ slots: { 52: { voice: 'sd', params: {} } } }) })
-    expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('\u2014')
+    expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('empty')
     expect(pad(0).hasAttribute('data-empty')).toBe(true)
+    expect(pad(0).hasAttribute('aria-disabled')).toBe(false)   // clickable: an empty pad opens Assign
     root.querySelectorAll('.pads-bank')[1].click()
     expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('SD')
-    pad(1).dispatchEvent(new Event('pointerdown', { cancelable: true }))
-    expect(triggerPad).toHaveBeenCalledWith(53, expect.any(Number))
+    pad(0).dispatchEvent(new Event('pointerdown', { cancelable: true }))
+    expect(triggerPad).toHaveBeenCalledWith(52, expect.any(Number))
     view.flashPad(36 + 48, 100)
     expect(root.querySelectorAll('.pads-bank')[3].getAttribute('aria-pressed')).toBe('true')
     expect(view.selectedNote()).toBe(84)
@@ -216,6 +217,7 @@ describe('pads view', () => {
     expect(settings().ladder).toBeNull()
     expect(triggerPad).not.toHaveBeenCalled()
     over(false)
+    root.querySelectorAll('.pads-bank')[0].click()   // bank C is empty in the default kit; empty pads open Assign
     pick(2)
     expect(triggerPad).toHaveBeenCalledTimes(1)
   })
@@ -456,6 +458,99 @@ describe('pads view', () => {
       kit.slots[36] = slot
       view.sync()
       expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('other')
+    })
+  })
+
+  describe('pad focus and the selected-pad panel', () => {
+    const down = n => pad(n).dispatchEvent(new Event('pointerdown', { cancelable: true }))
+
+    it('a click selects the pad (data-selected) and the knobs follow it', () => {
+      mount()
+      down(3)
+      expect(view.selectedNote()).toBe(39)
+      expect(pad(3).hasAttribute('data-selected')).toBe(true)
+      expect(pad(0).hasAttribute('data-selected')).toBe(false)
+      expect(root.querySelector('.pads-slot-name').textContent).toBe('A4 CP')
+      expect(triggerPad).toHaveBeenCalledWith(39, expect.any(Number))
+    })
+
+    it('the marker shows only in the selected pad\'s bank', () => {
+      mount()
+      view.selectPad(40)
+      root.querySelectorAll('.pads-bank')[1].click()
+      expect([...root.querySelectorAll('.pads-pad[data-selected]')]).toHaveLength(0)
+      root.querySelectorAll('.pads-bank')[0].click()
+      expect(pad(4).hasAttribute('data-selected')).toBe(true)
+    })
+
+    it('an empty pad shows "empty" and a click opens Assign instead of playing', () => {
+      const onAssign = vi.fn()
+      mount({ onAssign, getKit: () => ({ slots: { 36: { voice: 'bd', params: {} } } }) })
+      expect(pad(1).querySelector('.pads-pad-name').textContent).toBe('empty')
+      down(1)
+      expect(onAssign).toHaveBeenCalledWith(37)
+      expect(triggerPad).not.toHaveBeenCalled()
+      expect(view.selectedNote()).toBe(37)
+    })
+
+    it('ASSIGN / 909 / CLEAR report the selected note; COPY and SWAP take a second pad', () => {
+      const onAssign = vi.fn(), onClear = vi.fn(), onCopy = vi.fn(), onSwap = vi.fn(), onSetVoice = vi.fn()
+      mount({ onAssign, onClear, onCopy, onSwap, onSetVoice })
+      down(2)
+      root.querySelector('.pads-assign').click()
+      expect(onAssign).toHaveBeenCalledWith(38)
+      root.querySelector('.pads-clear').click()
+      expect(onClear).toHaveBeenCalledWith(38)
+      const voice = root.querySelector('.pads-slot-voice')
+      voice.value = 'cp'; voice.dispatchEvent(new Event('change'))
+      expect(onSetVoice).toHaveBeenCalledWith(38, 'cp')
+      triggerPad.mockClear()
+      root.querySelector('.pads-copy').click()
+      expect(root.querySelector('.pads-copy').getAttribute('aria-pressed')).toBe('true')
+      down(5)
+      expect(onCopy).toHaveBeenCalledWith(38, 41)
+      expect(triggerPad).not.toHaveBeenCalled()   // the target pick does not sound
+      expect(view.selectedNote()).toBe(41)
+      root.querySelector('.pads-swap').click()
+      down(0)
+      expect(onSwap).toHaveBeenCalledWith(41, 36)
+      expect(root.querySelector('.pads-swap').getAttribute('aria-pressed')).toBe('false')
+    })
+
+    it('Delete clears the selected pad; Escape cancels a pending copy', () => {
+      const onClear = vi.fn(), onCopy = vi.fn()
+      mount({ onClear, onCopy })
+      view.setActive(true)
+      down(2)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
+      expect(onClear).toHaveBeenCalledWith(38)
+      root.querySelector('.pads-copy').click()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      down(4)
+      expect(onCopy).not.toHaveBeenCalled()
+    })
+
+    it('SAMPLE… loads a file onto the selected pad', () => {
+      const onDropFile = vi.fn()
+      mount({ onDropFile })
+      view.selectPad(53)
+      const input = root.querySelector('.pads-file')
+      vi.spyOn(input, 'click').mockImplementation(() => {})
+      root.querySelector('.pads-slot-sample').click()
+      const file = new File(['x'], 'hit.wav', { type: 'audio/wav' })
+      Object.defineProperty(input, 'files', { value: [file], configurable: true })
+      input.dispatchEvent(new Event('change'))
+      expect(onDropFile).toHaveBeenCalledWith(file, { pad: 1, note: 53 })
+    })
+
+    it('an instrument slot repaints when its descriptor or pitch changes', () => {
+      const kit = { slots: { 36: { voice: 'instrument', instrument: { type: 'palette', paletteKey: 'classic' }, note: 60, name: 'Lead' } } }
+      mount({ getKit: () => kit })
+      expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('Lead')
+      expect(pad(0).dataset.voice).toBe('instrument')
+      const sig = view._viewSig()
+      kit.slots[36] = { ...kit.slots[36], note: 64 }
+      expect(view._viewSig()).not.toBe(sig)
     })
   })
 })

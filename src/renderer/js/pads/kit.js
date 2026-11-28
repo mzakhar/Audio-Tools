@@ -51,10 +51,30 @@ export function sliceSlots(regions, sampleRate, { sampleId, name }) {
   return Object.fromEntries(regions.map((r, i) => [36 + i, sampleSlot({ sampleId, name: `${name} ${i + 1}`, start: r.start / sampleRate, end: r.end / sampleRate })]))
 }
 
-/** Short pad label: 909 voice upper-case, sample name cut to 8, '—' when empty. */
+/**
+ * A pad that plays another instrument (palette, pack or rack descriptor, never a kit)
+ * at a fixed pitch. `name` is the browser row label at assign time.
+ */
+export const instrumentSlot = ({ instrument, note = 60, name }) => ({ voice: 'instrument', instrument, note, name: name || 'instrument' })
+
+/** The 909 voices a pad can be set back to, as { id, label, name }. */
+export const VOICES = INSTRUMENTS.map(({ id, label, name }) => ({ id, label, name }))
+
+/** A plain 909 voice slot (the default kit's own params for that voice). */
+export const voiceSlot = voice => slot(voice)
+
+const cloneSlot = s => (s ? structuredClone(s) : null)
+/** { [to]: deep copy of from's slot, or null (clears) when from is empty }. */
+export const copySlot = (kit, from, to) => ({ [to]: cloneSlot(kit?.slots?.[from]) })
+/** { [a]: b's slot, [b]: a's slot } — either may be null. */
+export const swapSlots = (kit, a, b) => ({ [a]: cloneSlot(kit?.slots?.[b]), [b]: cloneSlot(kit?.slots?.[a]) })
+
+/** Short pad label: 909 voice upper-case, sample/instrument name cut to 8, '—' when empty. */
 export function slotLabel(slotDef) {
   if (!slotDef) return '—'
-  return slotDef.voice === 'sample' ? String(slotDef.name || 'sample').slice(0, 8) : slotDef.voice.toUpperCase()
+  if (slotDef.voice === 'sample') return String(slotDef.name || 'sample').slice(0, 8)
+  if (slotDef.voice === 'instrument') return String(slotDef.name || 'instr').slice(0, 8)
+  return String(slotDef.voice).toUpperCase()
 }
 
 export const DEFAULT_KIT_ID = 'default-909'
@@ -95,7 +115,8 @@ const VOICE_RGB = {
   ht: [0, 200, 255],
   cr: [0, 60, 255],
   rd: [0, 60, 255],
-  sample: [255, 0, 140]
+  sample: [255, 0, 140],
+  instrument: [255, 120, 200]
 }
 
 /** Colour of each of the 16 pads (pad i plays note 36 + i); null where a pad has no voice. */

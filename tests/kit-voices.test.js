@@ -154,3 +154,55 @@ describe('kitInstrument missing sample', () => {
     expect(get).toHaveBeenCalledTimes(3)
   })
 })
+
+describe('kitInstrument: instrument slots', () => {
+  const lead = { type: 'palette', paletteKey: 'classic' }
+  const fake = () => ({ noteOn: vi.fn(), noteOff: vi.fn(), prewarm: vi.fn(() => Promise.resolve()), dispose: vi.fn() })
+  const setup = (slots, perfFor) => {
+    const ctx = makeCtx()
+    const built = []
+    const buildInstrument = vi.fn((desc, key) => { const f = fake(); built.push({ desc, key, inst: f }); return f })
+    const k = { slots }
+    const inst = kitInstrument(k, { ctx, output: ctx.createGain(), buildInstrument, perfFor, key: 'trk' })
+    return { ctx, inst, built, buildInstrument, k }
+  }
+
+  it('builds once per pad (cached), plays note + tune, and schedules the release', () => {
+    const { inst, built, buildInstrument } = setup({ 36: { voice: 'instrument', instrument: lead, note: 60, name: 'Lead', perf: { tuneSt: 2.4 } } })
+    inst.hit(36, 0.5, 1)
+    inst.hit(36, 1, 2)
+    expect(buildInstrument).toHaveBeenCalledTimes(1)
+    expect(built[0].key).toBe('trk:pad36')
+    const f = built[0].inst
+    expect(f.noteOn).toHaveBeenNthCalledWith(1, 62, 64, 1)
+    expect(f.noteOff.mock.calls[0][0]).toBe(62)
+    expect(f.noteOff.mock.calls[0][1]).toBeGreaterThan(1)
+  })
+
+  it('rebuilds when the descriptor changes, disposing the old one', () => {
+    const { inst, built, k } = setup({ 36: { voice: 'instrument', instrument: lead, note: 60 } })
+    inst.hit(36, 1, 0)
+    k.slots[36] = { ...k.slots[36], instrument: { type: 'palette', paletteKey: 'fm' } }
+    inst.hit(36, 1, 0)
+    expect(built).toHaveLength(2)
+    expect(built[0].inst.dispose).toHaveBeenCalled()
+  })
+
+  it('prewarm warms slot instruments; dispose disposes them', async () => {
+    const { inst, built } = setup({ 36: { voice: 'instrument', instrument: lead, note: 60 } })
+    await inst.prewarm()
+    expect(built[0].inst.prewarm).toHaveBeenCalled()
+    inst.dispose()
+    expect(built[0].inst.dispose).toHaveBeenCalled()
+  })
+
+  it('no kit inside a kit, no builder, or an unknown voice: silent', () => {
+    const { ctx, inst, buildInstrument } = setup({ 36: { voice: 'instrument', instrument: { type: 'kit', kitId: 'default-909' } }, 37: { voice: 'laser', params: {} } })
+    inst.hit(36, 1, 0)
+    inst.hit(37, 1, 0)
+    expect(buildInstrument).not.toHaveBeenCalled()
+    expect(ctx.sources).toHaveLength(0)
+    const bare = kitInstrument({ slots: { 36: { voice: 'instrument', instrument: lead } } }, { ctx, output: ctx.createGain() })
+    expect(() => bare.hit(36, 1, 0)).not.toThrow()
+  })
+})

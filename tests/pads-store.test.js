@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import ProjectStore, { migrate, CURRENT_VERSION, SetPadsSettings, SetKitSlot, SeedKit } from '../src/renderer/js/store/ProjectStore.js'
-import { kitFor, KITS, DEFAULT_KIT_ID } from '../src/renderer/js/pads/kit.js'
+import { kitFor, KITS, DEFAULT_KIT_ID, instrumentSlot } from '../src/renderer/js/pads/kit.js'
+import { slotCommands } from '../src/renderer/js/pads/sample-drop.js'
 
 beforeEach(() => ProjectStore.reset())
 
@@ -76,5 +77,34 @@ describe('SeedKit', () => {
     expect(ProjectStore.getState().kits.mine.slots[36]).toBeDefined()
     ProjectStore.undo(); ProjectStore.undo()
     expect(ProjectStore.getState().kits.mine).toBeUndefined()
+  })
+})
+
+describe('pads track id and instrument slots (no schema bump)', () => {
+  it('SetPadsSettings({ trackId }) persists and survives a v7 migrate', () => {
+    ProjectStore.dispatch(SetPadsSettings({ trackId: 'trk-pads' }))
+    const saved = ProjectStore.getState()
+    expect(saved.pads.trackId).toBe('trk-pads')
+    expect(saved.version).toBe(CURRENT_VERSION)
+    expect(migrate(JSON.parse(JSON.stringify(saved))).pads.trackId).toBe('trk-pads')
+  })
+
+  it('SetKitSlot stores an instrument slot, null deletes it, undo restores', () => {
+    ProjectStore.dispatch(SeedKit('mine', { id: 'mine', name: 'Mine', slots: { 36: { voice: 'bd', params: {} } } }))
+    const slot = instrumentSlot({ instrument: { type: 'palette', paletteKey: 'classic' }, name: 'Lead' })
+    ProjectStore.dispatch(SetKitSlot('mine', 37, slot))
+    expect(ProjectStore.getState().kits.mine.slots[37]).toEqual(slot)
+    ProjectStore.dispatch(SetKitSlot('mine', 37, null))
+    expect(ProjectStore.getState().kits.mine.slots[37]).toBeUndefined()
+    ProjectStore.undo()
+    expect(ProjectStore.getState().kits.mine.slots[37]).toEqual(slot)
+  })
+
+  it('slotCommands with null clears a pad in one batch (seeding a code-only kit first)', () => {
+    const kit = KITS[DEFAULT_KIT_ID]
+    ProjectStore.dispatchBatch(slotCommands(DEFAULT_KIT_ID, kit, !!ProjectStore.getState().kits?.[DEFAULT_KIT_ID], { 36: null, 38: kit.slots[36] }), 'Swap pads')
+    const slots = ProjectStore.getState().kits[DEFAULT_KIT_ID].slots
+    expect(slots[36]).toBeUndefined()
+    expect(slots[38].voice).toBe('bd')
   })
 })

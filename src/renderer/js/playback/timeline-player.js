@@ -11,6 +11,7 @@ import { sampleInstrumentFor } from '../instruments/sample-instrument.js'
 import { paletteDefaults } from '../palettes.js'
 import { kitFor } from '../pads/kit.js'
 import { kitInstrument } from '../pads/kit-voices.js'
+import { instrumentFor as descriptorInstrumentFor } from '../midi/live-instrument.js'
 import { userSampleStoreFor as defaultUserSampleStoreFor } from '../instruments/user-samples.js'
 import { fm1Descriptor, failureText } from '../fm1/descriptor.js'
 
@@ -61,7 +62,13 @@ export function instrumentFor(track, { palettes, ctx, output, rackHandles, kits,
   if (instrument.type === 'kit') {
     const kit = kitFor(instrument.kitId, kits)
     if (!kit) return null
-    const inst = kitInstrument(kit, { ctx, output, sampleStore: userSampleStoreFor?.(ctx) })
+    // Instrument slots: palette and pack play here (and in the bounce, on its own ctx).
+    // ponytail: rack/FM-1 slots are silent in Arrange — no rackHandles/fm1 key per pad; wire when wanted.
+    const buildInstrument = descriptor => (descriptor.type === 'palette' || descriptor.type === 'pack')
+      ? descriptorInstrumentFor(descriptor, { palettes, ctx, output, kits, packFor, sampleStoreFor, userSampleStoreFor })
+      : null
+    const inst = kitInstrument(kit, { ctx, output, sampleStore: userSampleStoreFor?.(ctx), buildInstrument, key: trackId ?? track.id })
+    if (Object.values(kit.slots).some(def => def?.voice === 'instrument')) packInstruments?.push(inst)   // its slot instruments end with playback
     return (note, time) => inst.hit(note.pitch, note.velocity ?? 0.8, time)
   }
   if (instrument.type === 'fm1') {
@@ -97,6 +104,13 @@ export function kitSampleIds(tracks, kits) {
     .flatMap(track => Object.values(kitFor(track.instrument.kitId, kits)?.slots ?? {}))
     .filter(def => def.voice === 'sample').map(def => def.sampleId)
   return [...new Set(ids)]
+}
+
+/** Pack descriptors the kit tracks' instrument slots play (so a bounce preloads them like pack tracks). */
+export function kitSlotPacks(tracks, kits) {
+  return tracks.filter(track => track.type === 'midi' && track.instrument?.type === 'kit')
+    .flatMap(track => Object.values(kitFor(track.instrument.kitId, kits)?.slots ?? {}))
+    .filter(def => def?.voice === 'instrument' && def.instrument?.type === 'pack').map(def => def.instrument)
 }
 
 /** Decode every kit sample into `store`; a missing one stays silent. */
@@ -312,11 +326,12 @@ const TimelinePlayer = {
     }))
     const packInstruments = []
     const missing = []
-    for (const track of tracks.filter(track => track.type === 'midi' && track.instrument?.type === 'pack')) {
-      const pack = packFor?.(track.instrument.packId, track.instrument.packVersion)
-      const patch = pack?.byId?.get(track.instrument.patchId)
+    const packDescriptors = [...tracks.filter(track => track.type === 'midi' && track.instrument?.type === 'pack').map(track => track.instrument), ...kitSlotPacks(tracks, kits)]
+    for (const instrument of packDescriptors) {
+      const pack = packFor?.(instrument.packId, instrument.packVersion)
+      const patch = pack?.byId?.get(instrument.patchId)
       const store = patch && sampleStoreFor?.(pack, offline)
-      if (!store) { missing.push(`${track.instrument.packId}@${track.instrument.packVersion}:${track.instrument.patchId}`); continue }
+      if (!store) { missing.push(`${instrument.packId}@${instrument.packVersion}:${instrument.patchId}`); continue }
       try { await store.preload((patch.zones || []).map(zone => zone.sampleId)) } catch (error) { missing.push(error.message) }
     }
     // Kit sample slots: decode into the offline store before render. A missing sample bounces silent, like a missing sample live.

@@ -9,9 +9,10 @@ export const PADS_PASS_LABEL = 'Pads pass'
 export const loopClipOf = track => track?.clips?.find(c => c.type === 'midi' && c.loop) ?? null
 
 /** Should this hit be recorded into the open pass? One predicate, every condition. */
-export function canRecordHit({ mode, layerOn, playing, armedId, armedType }, detail, trackId) {
-  return mode === 'pads' && !!layerOn && !!playing && trackId === armedId
-    && armedType === 'kit' && detail?.kind === 'note-on'
+/** padsId: the pads kit track (pads/pads-track.js), not the armed track — a synth can stay armed meanwhile. */
+export function canRecordHit({ mode, layerOn, playing, padsId }, detail, trackId) {
+  return mode === 'pads' && !!layerOn && !!playing && !!padsId && trackId === padsId
+    && detail?.kind === 'note-on'
 }
 
 /**
