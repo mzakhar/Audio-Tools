@@ -1,7 +1,8 @@
 // user-samples.js — user-dropped audio, kept in IndexedDB (works on the LAN
 // http route and in Electron; no secure-context API). Key = content hash, so
 // the same file dropped twice is stored once. Project files reference only the
-// id: samples do not travel with a saved project (a missing one plays silent).
+// id; pads/project-samples.js copies them to/from <project>/samples/ on
+// save/open (a sample missing from both plays silent).
 
 import { createSampleStore } from './sample-store.js'
 import { request, done } from './pack-store-idb.js'

@@ -26,6 +26,7 @@ import { groupInputs } from './midi/device-group.js'
 import { createSmcPadLink } from './pads/smc-pad-link.js'
 import { kitFor, padColours, DEFAULT_KIT_ID, sampleSlot, sliceSlots } from './pads/kit.js'
 import { missesOf } from './pads/kit-voices.js'
+import { saveSamples, restoreSamples, missingMessage } from './pads/project-samples.js'
 import { createUserSamples, userSampleStoreFor } from './instruments/user-samples.js'
 import { createSliceDialog } from './components/slice-dialog.js'
 import { checkSampleFile, padEndSec, slotCommands, samplePadsOf, tooShort, MAX_SLICE_SEC, MAX_PAD_BYTES } from './pads/sample-drop.js'
@@ -1164,6 +1165,19 @@ async function putUserSample(sample) {
   if (store) missesOf(store).delete(stored.id)
   return stored
 }
+/** Open: copy the project's pad samples into storage, then drop stale "missing" verdicts and re-decode. */
+async function restoreProjectSamples(state, handle) {
+  const { restored, missing } = await restoreSamples({
+    state, userSamples: userSampleStorage(), folder: { read: id => FileAdapter.readSample(handle, id) }
+  })
+  const store = userSampleStoreFor(AudioEngine.getContext())
+  if (store) {
+    for (const id of restored) missesOf(store).delete(id)
+    await preloadKitSamples(store, state.tracks, state.kits)
+  }
+  const note = missingMessage(missing, 'missing')
+  if (note) showToast(note)
+}
 let _fm1Library = null
 /** Lazy: the store, dialog and seed catalog load on first open. */
 async function openFm1Library() {
@@ -2065,6 +2079,7 @@ function initProjectCommands() {
     AudioStore.reset()
     AudioStore.setProjectDir(handle)
     ProjectStore.load(state)
+    restoreProjectSamples(state, handle).catch(e => showToast(`Pad samples not restored: ${e?.message || e}`))
     // Load all referenced audio files
     for (const track of state.tracks) {
       for (const clip of track.clips) {
@@ -2087,6 +2102,11 @@ function initProjectCommands() {
     const handle = AudioStore.getProjectDir()
     if (!handle) return false
     try {
+      const sampleNote = missingMessage((await saveSamples({
+        state: ProjectStore.getState(),
+        userSamples: userSampleStorage(),
+        folder: { list: () => FileAdapter.listSamples(handle), write: (id, bytes) => FileAdapter.writeSample(handle, id, bytes) }
+      })).missing, 'not in browser storage, not saved')
       const { messages } = await saveProject({
         getState: () => ProjectStore.getState(),
         snapshotAll: () => _fm1.sessions?.snapshotAll() ?? new Map(),
@@ -2101,7 +2121,8 @@ function initProjectCommands() {
       })
       _projectDirty = false
       renderCommands()
-      if (messages.length) showToast(messages.join(' · '))
+      const notes = sampleNote ? [sampleNote, ...messages] : messages
+      if (notes.length) showToast(notes.join(' · '))
       return true
     } catch (e) {
       showToast(`SAVE FAILED: ${e?.message || e}`)
