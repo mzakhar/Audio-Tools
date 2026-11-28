@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { kitFor, slotParams, velocityTimbre, DEFAULT_KIT_ID } from '../src/renderer/js/pads/kit.js'
+import { kitFor, slotParams, velocityTimbre, DEFAULT_KIT_ID, instrumentSlot, slotLabel, padColours, voiceSlot, VOICES, copySlot, swapSlots } from '../src/renderer/js/pads/kit.js'
 import { padBank } from '../src/renderer/js/instruments/pad-map.js'
 
 describe('kitFor', () => {
@@ -52,5 +52,32 @@ describe('velocityTimbre', () => {
     expect(velocityTimbre(0.9, params).accent).toBe(true)
     expect(params).toEqual({ level: 0.7, decay: 0.5, tone: 0.6 })
     expect('decay' in velocityTimbre(0.5, { level: 0.5 }).params).toBe(false)
+  })
+})
+
+describe('instrument slots and slot edits', () => {
+  const desc = { type: 'palette', paletteKey: 'classic' }
+  it('instrumentSlot carries the descriptor, a pitch and a label', () => {
+    const s = instrumentSlot({ instrument: desc, name: 'Classic synth lead' })
+    expect(s).toEqual({ voice: 'instrument', instrument: desc, note: 60, name: 'Classic synth lead' })
+    expect(slotLabel(s)).toBe('Classic ')
+    expect(padColours({ slots: { 36: s } })[0]).toEqual(expect.any(Array))
+  })
+  it('voiceSlot restores a 909 voice; VOICES lists them', () => {
+    expect(voiceSlot('sd')).toEqual({ voice: 'sd', params: {} })
+    expect(VOICES.map(v => v.id)).toContain('bd')
+  })
+  it('copySlot deep-clones (perf kept); an empty source clears the target', () => {
+    const kit = { slots: { 36: { voice: 'bd', params: { tune: 0.4 }, perf: { tuneSt: 3 } } } }
+    const out = copySlot(kit, 36, 40)
+    expect(out).toEqual({ 40: kit.slots[36] })
+    out[40].perf.tuneSt = 9
+    expect(kit.slots[36].perf.tuneSt).toBe(3)
+    expect(copySlot(kit, 37, 40)).toEqual({ 40: null })
+  })
+  it('swapSlots exchanges two pads, either may be empty', () => {
+    const kit = { slots: { 36: { voice: 'bd', params: {} }, 38: { voice: 'sd', params: {} } } }
+    expect(swapSlots(kit, 36, 38)).toEqual({ 36: kit.slots[38], 38: kit.slots[36] })
+    expect(swapSlots(kit, 36, 39)).toEqual({ 36: null, 39: kit.slots[36] })
   })
 })

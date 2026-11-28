@@ -148,6 +148,54 @@ describe('instrument browser', () => {
     expect(dispatched[0].label).toMatch(/remove preset/i)
   })
 
+  describe('pick mode (Pads Assign)', () => {
+    const pickSetup = (opts = {}) => {
+      const ctx = setup()
+      ctx.el.close()
+      const onPick = vi.fn()
+      ctx.browser.open({ onPick, title: 'ASSIGN PAD A1', ...opts })
+      return { ...ctx, onPick }
+    }
+
+    it('Enter hands the row to onPick and touches no track', () => {
+      const { browser, deps, dispatched, el, onPick } = pickSetup()
+      const ensure = vi.spyOn(deps, 'ensureTrack')
+      press(el, 'Enter')
+      expect(onPick).toHaveBeenCalledWith(browser.rows[0])
+      expect(ensure).not.toHaveBeenCalled()
+      expect(deps.addTrack).not.toHaveBeenCalled()
+      expect(dispatched).toHaveLength(0)
+      expect(el.open).toBe(false)
+    })
+
+    it('dblclick picks too; Shift+Enter does not add a track', () => {
+      const { deps, el, onPick } = pickSetup()
+      document.querySelectorAll('.ib-row')[2].dispatchEvent(new Event('dblclick'))
+      expect(onPick).toHaveBeenCalledTimes(1)
+      expect(onPick.mock.calls[0][0].label).toBe('Classic Synth')
+      expect(deps.addTrack).not.toHaveBeenCalled()
+      expect(el.open).toBe(false)
+    })
+
+    it('filter hides rows; title and armed-track controls switch back after close', () => {
+      const { browser, el, onPick } = pickSetup({ filter: row => row.kind !== 'pack' })
+      expect(labels()).toEqual(['Classic Synth', 'Night Pad'])
+      expect(document.getElementById('ib-save-btn').hidden).toBe(true)
+      el.close()   // Esc: no pick, no stale callback
+      expect(onPick).not.toHaveBeenCalled()
+      expect(browser._pick).toBeNull()
+      expect(document.getElementById('ib-save-btn').hidden).toBe(false)
+      browser.open()
+      expect(labels()).toEqual(['Acoustic Grand', 'Warm Pad', 'Classic Synth', 'Night Pad'])
+    })
+
+    it('normal mode still assigns to the armed track', () => {
+      const { dispatched, el } = setup()
+      press(el, 'Enter')
+      expect(dispatched).toHaveLength(1)
+    })
+  })
+
   it('survives a storage that refuses to answer', () => {
     const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
     const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied') })

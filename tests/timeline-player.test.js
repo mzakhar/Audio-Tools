@@ -55,7 +55,7 @@ if (typeof globalThis.OfflineAudioContext === 'undefined') {
 }
 
 import { sampleSlot } from '../src/renderer/js/pads/kit.js'
-import TimelinePlayer, { instrumentFor as scheduledInstrumentFor, kitSampleIds, preloadKitSamples } from '../src/renderer/js/playback/timeline-player.js'
+import TimelinePlayer, { instrumentFor as scheduledInstrumentFor, kitSampleIds, preloadKitSamples, kitSlotPacks } from '../src/renderer/js/playback/timeline-player.js'
 
 function makeAudioStore(buffers = {}) {
   return {
@@ -186,6 +186,28 @@ describe('instrumentFor kit', () => {
     const play = scheduledInstrumentFor({ instrument: { type: 'kit', kitId: 'default-909' } }, { ctx, output: ctx.createGain() })
     play({ pitch: 36, velocity: 0.8 }, 1, 1.5)
     expect(sources.length).toBeGreaterThan(0)
+  })
+
+  it('plays a palette instrument slot (Arrange and bounce are not silent); a rack slot is', () => {
+    const { ctx } = kitCtx()
+    const createVoice = vi.fn(() => ({ stop: vi.fn() }))
+    const kits = { pk: { id: 'pk', slots: {
+      36: { voice: 'instrument', instrument: { type: 'palette', paletteKey: 'classic' }, note: 60, name: 'Lead' },
+      37: { voice: 'instrument', instrument: { type: 'rack', rackId: 'r1' }, note: 60, name: 'Rack' }
+    } } }
+    const packInstruments = []
+    const play = scheduledInstrumentFor({ instrument: { type: 'kit', kitId: 'pk' } }, { palettes: { classic: { createVoice } }, ctx, output: ctx.createGain(), kits, packInstruments })
+    play({ pitch: 36, velocity: 0.8 }, 1, 1.5)
+    play({ pitch: 37, velocity: 0.8 }, 1, 1.5)
+    expect(createVoice).toHaveBeenCalledTimes(1)
+    expect(createVoice.mock.calls[0][2]).toBeCloseTo(440 * 2 ** ((60 - 69) / 12))
+    expect(packInstruments).toHaveLength(1)   // disposed with playback
+  })
+
+  it('kitSlotPacks lists the pack descriptors of instrument slots', () => {
+    const pack = { type: 'pack', packId: 'p', packVersion: '1', patchId: 'x' }
+    const kits = { pk: { slots: { 36: { voice: 'instrument', instrument: pack }, 37: { voice: 'instrument', instrument: { type: 'palette' } }, 38: { voice: 'sd' } } } }
+    expect(kitSlotPacks([{ type: 'midi', instrument: { type: 'kit', kitId: 'pk' } }], kits)).toEqual([pack])
   })
 
   it('is silent for an unknown kit', () => {

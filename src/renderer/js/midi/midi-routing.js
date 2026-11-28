@@ -30,9 +30,9 @@ export function routeChannel(tracks, channel, armedTrackId, device) {
  * the first kit track unless a track explicitly claims it (bound to that device,
  * or declaring the pad channel itself).
  */
-export function routeMidiEvent(tracks, { channel, deviceKey, armedTrackId, isPadNote, padChannel = 9 }) {
+export function routeMidiEvent(tracks, { channel, deviceKey, armedTrackId, isPadNote, padChannel = 9, padsTrackId = null }) {
   if (isPadNote && !tracks.some(t => (deviceKey !== undefined && t.midiDevice === deviceKey) || t.midiChannel === padChannel)) {
-    const kitId = padsDefaultTrack(tracks)
+    const kitId = (padsTrackId && tracks.some(t => t.id === padsTrackId) ? padsTrackId : null) ?? padsDefaultTrack(tracks)
     if (kitId) return [kitId]
   }
   return routeChannel(tracks, channel, armedTrackId, deviceKey)

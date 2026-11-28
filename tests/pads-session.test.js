@@ -86,15 +86,16 @@ describe('pads session', () => {
     expect(s.hasPass()).toBe(false)
   })
 
-  it('canRecordHit needs pads mode, layer, playing, armed kit track, note-on', () => {
-    const ok = { mode: 'pads', layerOn: true, playing: true, armedId: 't', armedType: 'kit' }
+  it('canRecordHit needs pads mode, layer, playing, the pads track, note-on', () => {
+    // The pads track records even though a synth track ('synth') is the armed one.
+    const ok = { mode: 'pads', layerOn: true, playing: true, padsId: 't' }
     const on = { kind: 'note-on' }
     expect(canRecordHit(ok, on, 't')).toBe(true)
     expect(canRecordHit({ ...ok, mode: 'synth' }, on, 't')).toBe(false)
     expect(canRecordHit({ ...ok, layerOn: false }, on, 't')).toBe(false)
     expect(canRecordHit({ ...ok, playing: false }, on, 't')).toBe(false)
-    expect(canRecordHit({ ...ok, armedType: 'palette' }, on, 't')).toBe(false)
-    expect(canRecordHit(ok, on, 'other')).toBe(false)
+    expect(canRecordHit({ ...ok, padsId: null }, on, null)).toBe(false)
+    expect(canRecordHit(ok, on, 'synth')).toBe(false)
     expect(canRecordHit(ok, { kind: 'note-off' }, 't')).toBe(false)
   })
 

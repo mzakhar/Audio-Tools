@@ -1,6 +1,9 @@
 # Pads view — MPC-style pad performance and lessons
 
-Status: plan, not built. Owner decision needed only where marked **DECIDE**.
+Status: built through the loop, Repeat, lessons and sample drops. 2026-11-28:
+the pads play their own kit track (not the armed one), pads can be selected and
+edited (Assign / Clear / Copy / Swap), and a kit slot can hold an instrument.
+See "What plays the pads" below.
 
 Research behind this plan (sources, confidence tags) lives in the vault project
 `20 Projects/Synth Pads View/` — hardware, MPC workflow/teaching, and the
@@ -61,7 +64,7 @@ microphone sampling (AGENTS.md: `audio-in` never requests the mic); song mode
 |---|---|---|
 | New view or mode of an existing one | New view `pads`, tool button + **F5**, beside synth/arrange/rack/tr909 | 909 precedent (`specs/instrument-browser.md:259`); `switchMode` is `app.js:932` |
 | Where recordings live | A MIDI clip on the armed track, notes at the kit's pad pitches | One selection concept and one instrument factory (AGENTS.md); arrange view plays it with no new code path; scenario 6 wants project-clock lock |
-| What plays the pads | New instrument type `{ type: 'kit', kitId }` in `live-instrument.js` | Same factory serves audition, live and timeline. Kit slots point at 909 voices, palette drums, or pack/user samples |
+| What plays the pads | The **pads kit track** (`{ type: 'kit', kitId }`), see "What plays the pads" below | Same factory serves audition, live and timeline. Kit slots hold 909 voices, user samples, or an instrument (palette, pack, rack) |
 | Clock | Project BPM and transport only. The Pads view never owns a transport | Scenario 6 lists the 909's separate clock as a failure |
 | Groove math | One pure module shared by Snap, Groove and Repeat; 909 shuffle migrates to it later | Three features, one grid |
 | Swing formula | Second 16th of each pair lands at `swing × eighth`; delay = `(swing − 0.5) × eighth`. Knob snaps to 50/54/58/62/66/70/75 with Shift for fine | Linn's definition; 66 % = triplet feel |
@@ -74,6 +77,38 @@ microphone sampling (AGENTS.md: `audio-in` never requests the mic); song mode
 
 **Decided 2026-11-26 (user):** recordings go to the armed track's MIDI clip,
 not a separate pad-pattern store.
+**Superseded 2026-11-28:** they go to the pads kit track's loop clip — the pads
+no longer follow the armed track.
+
+### What plays the pads
+
+Decided 2026-11-28 (user): the keyboard keeps playing the armed synth while the
+pads play the kit, at the same time. A pad press never changes the armed track
+or the instrument UI.
+
+- **Pads track.** `state.pads.trackId` (optional; no schema bump) names it.
+  `pads/pads-track.js` `resolvePadsTrackId(tracks, savedId)` is the pure rule:
+  the saved id if it is still a kit MIDI track, else the first kit track, else
+  none. A first pad hit or drop with no kit track creates an unarmed `Pads` track
+  (`addMidiTrack(..., { arm: false })`) and saves its id; in an empty project
+  the keyboard gets its own `MIDI` track first so the kit track is not the
+  implicit armed one.
+- **Routing.** Pads-view hits (and Repeat ticks) are `midi-event`s carrying
+  `detail.trackId`; `handleMidiEvent` sends those to that track only, skips
+  auto-provision and the CC64 hold, and keys its sounding routes by track. The
+  loop player, Layer recording, Wipe, knobs, LEDs and lessons all read the pads
+  track. Hardware pad routing (device → track) is specced separately.
+- **Pad focus.** Clicking a pad selects it (`data-selected`) and plays it; the
+  knobs and the selected-pad panel act on it. The panel: name, ASSIGN…, a 909
+  voice select, SAMPLE…, CLEAR (also Delete), COPY and SWAP (then pick the
+  second pad; Esc cancels). An empty pad reads "empty" and a click opens Assign.
+- **Instrument slots.** `{ voice: 'instrument', instrument, note, name, perf? }`.
+  Assign opens the instrument browser in pick mode
+  (`open({ onPick, title, filter })`, FM-1 rows hidden). The slot plays its
+  instrument at `note` (60, or a drum palette's GM note) for a 0.25 s gate;
+  TUNE shifts it in semitones; LEVEL scales velocity. DECAY and FILTER do nothing yet. Built lazily per
+  pad through an injected `buildInstrument`. Arrange playback and bounce play
+  palette and pack slots; rack slots are live-only for now.
 
 ## Screen
 

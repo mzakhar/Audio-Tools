@@ -60,8 +60,31 @@ export function missesOf(store) {
   return misses.get(store)
 }
 
-export function kitInstrument(kit, { ctx, output, perfFor, sampleStore }) {
+const INSTRUMENT_GATE = 0.25 // seconds an instrument pad holds its note (pads have no length)
+const VOICE_IDS = new Set(['bd', 'sd', 'lt', 'mt', 'ht', 'rs', 'cp', 'ch', 'oh', 'cr', 'rd'])
+
+/**
+ * buildInstrument(descriptor, key) -> { noteOn, noteOff, prewarm?, preload?, dispose } | null:
+ * builds the instrument an `instrument` slot plays. Injected (live-instrument imports this file).
+ * `key` is unique per pad, so device-keyed builders (FM-1) do not share one device.
+ */
+export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildInstrument, key = 'kit' }) {
   const open = new Map() // group → gain node carrying the sounding open voice
+  let disposed = false
+  const slotInsts = new Map() // note → { sig, inst } for instrument slots, built on first hit
+
+  function slotInstrument(note, def) {
+    if (disposed || !buildInstrument || !def.instrument || def.instrument.type === 'kit') return null   // no kit in a kit
+    const sig = JSON.stringify(def.instrument)
+    const cached = slotInsts.get(note)
+    if (cached?.sig === sig) return cached.inst
+    try { cached?.inst?.dispose() } catch { /* already gone */ }
+    let inst = null
+    try { inst = buildInstrument(def.instrument, `${key}:pad${note}`) } catch { inst = null }
+    if (inst) slotInsts.set(note, { sig, inst })
+    else slotInsts.delete(note)
+    return inst
+  }
 
   const duck = (group, t) => {
     const gain = open.get(group)
@@ -76,6 +99,19 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore }) {
     const def = kit.slots[pitch]
     if (!def || !(vel01 > 0)) return
     const t = Math.max(time, ctx.currentTime)
+    if (def.voice === 'instrument') {
+      // ponytail: decay/filter knobs need per-instrument params.
+      const inst = slotInstrument(pitch, def)
+      if (!inst) return
+      const perf = combine(perfFor ? perfFor(pitch) : def.perf, override)
+      const note = clamp(Math.round((def.note ?? 60) + (perf?.tuneSt ?? 0)), 0, 127)
+      const velocity = Math.round(clamp(vel01 * (perf?.level ?? 1), 0, 1) * 127)
+      if (!velocity) return
+      inst.noteOn(note, velocity, t)
+      inst.noteOff(note, t + INSTRUMENT_GATE)
+      return
+    }
+    if (def.voice !== 'sample' && !VOICE_IDS.has(def.voice)) return   // unknown voice (newer data): silent
     const { params, accent } = velocityTimbre(vel01, perform(slotParams(def), combine(perfFor ? perfFor(pitch) : def.perf, override)))
     let target = output
     if (def.group) {
@@ -107,14 +143,23 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore }) {
     // Resolves once this kit's user samples are decoded; a missing one must not fail the rest.
     prewarm() {
       for (const kind of ['hat', 'crash', 'ride']) metalBuffer(ctx, kind)
+      const slotWarm = Object.entries(kit.slots).filter(([, d]) => d?.voice === 'instrument').map(([note, d]) => {
+        const inst = slotInstrument(Number(note), d)
+        try { return Promise.resolve(inst?.prewarm?.() ?? inst?.preload?.()) } catch (error) { return Promise.reject(error) }
+      })
       const ids = Object.values(kit.slots).filter(d => d.voice === 'sample').map(d => d.sampleId)
-      if (!sampleStore || !ids.length) return Promise.resolve()
+      if (!sampleStore || !ids.length) return Promise.allSettled(slotWarm).then(() => {})
       const miss = missesOf(sampleStore)
-      return Promise.allSettled([...new Set(ids)].map(id => {
+      return Promise.allSettled([...slotWarm, ...[...new Set(ids)].map(id => {
         miss.delete(id) // prewarm retries
         return sampleStore.get(id).catch(error => { miss.add(id); throw error })
-      })).then(() => {})
+      })]).then(() => {})
     },
-    dispose() { for (const group of [...open.keys()]) duck(group, ctx.currentTime) }
+    dispose() {
+      disposed = true
+      for (const group of [...open.keys()]) duck(group, ctx.currentTime)
+      for (const { inst } of slotInsts.values()) { try { inst?.dispose() } catch { /* already gone */ } }
+      slotInsts.clear()
+    }
   }
 }

@@ -23,7 +23,8 @@ import TimelinePlayer, { instrumentFor as scheduledInstrumentFor, preloadKitSamp
 import MidiController from './midi/MidiController.js'
 import { groupInputs } from './midi/device-group.js'
 import { createSmcPadLink } from './pads/smc-pad-link.js'
-import { kitFor, padColours, DEFAULT_KIT_ID, sampleSlot, sliceSlots } from './pads/kit.js'
+import { kitFor, padColours, DEFAULT_KIT_ID, sampleSlot, sliceSlots, instrumentSlot, voiceSlot, copySlot, swapSlots } from './pads/kit.js'
+import { resolvePadsTrackId } from './pads/pads-track.js'
 import { missesOf } from './pads/kit-voices.js'
 import { saveSamples, restoreSamples, missingMessage } from './pads/project-samples.js'
 import { createUserSamples, userSampleStoreFor } from './instruments/user-samples.js'
@@ -520,16 +521,17 @@ function packState(instrument) {
   return packPatchState(packFor(instrument.packId, instrument.packVersion), instrument.patchId, sampleLoaderFor)
 }
 
-function addMidiTrack(name = 'MIDI', instrument) {
+/** arm: false adds the track without touching the armed one (the Pads kit track). */
+function addMidiTrack(name = 'MIDI', instrument, { arm = true } = {}) {
   const trackId = `seq-track-${Date.now().toString(36)}-${++_seqIdSeq}`
   const add = AddTrack('midi', name, { trackId })
   if (instrument) ProjectStore.dispatchBatch([add, SetTrackInstrument(trackId, instrument)], 'Add MIDI track')
   else ProjectStore.dispatch(add)
   const track = ProjectStore.getState().tracks.at(-1)
-  if (track) _midiTargetTrackId = track.id
+  if (track && arm) _midiTargetTrackId = track.id
   refreshHot()
   syncMixerStrips(ProjectStore.getState())
-  syncInstrumentUi()
+  if (arm) syncInstrumentUi()
   return track
 }
 
@@ -1117,22 +1119,41 @@ function midiRouteIds(detail, midiTracks) {
     SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel
   return routeMidiEvent(midiTracks, {
     channel: detail.channel, deviceKey: detail.deviceKey, armedTrackId: _midiTargetTrackId,
-    isPadNote, padChannel: SMC_PAD.pads.channel
+    isPadNote, padChannel: SMC_PAD.pads.channel, padsTrackId: padsTrackIdNow()
   })
 }
 
-/** The track the pads play: the armed kit track, else the first kit track, else a new one. */
+
+/** The kit track the pads play (read-only, never creates). Independent of the armed track. */
+const padsTrackIdNow = () => resolvePadsTrackId(_hot.midiTracks, _hot.pads.trackId)
+
+/** Kit id of the pads track, or null. */
+function padsKitId() {
+  const instrument = _hot.byId.get(padsTrackIdNow())?.instrument
+  return instrument?.type === 'kit' ? instrument.kitId : null
+}
+
+/** The pads track, created (unarmed) when there is none. A pad press never moves the armed track. */
 function padsTrack() {
-  const armed = _hot.byId.get(_hot.armedId)
-  if (armed?.instrument?.type === 'kit') return armed
-  const kitTrack = _hot.midiTracks.find(track => track.instrument?.type === 'kit')
-  if (kitTrack) {
-    _midiTargetTrackId = kitTrack.id
-    refreshHot()
-    syncInstrumentUi()
-    return kitTrack
-  }
-  return addMidiTrack('Pads', { type: 'kit', kitId: DEFAULT_KIT_ID })
+  const id = padsTrackIdNow()
+  if (id) return _hot.byId.get(id)
+  // An empty project: give the keyboard its own track first, or the new kit track would be the implicit armed one.
+  if (!_hot.midiTracks.length) ensureMidiTrack()
+  const track = addMidiTrack('Pads', { type: 'kit', kitId: DEFAULT_KIT_ID }, { arm: false })
+  if (track) ProjectStore.dispatch(SetPadsSettings({ trackId: track.id }))
+  return track ? _hot.byId.get(track.id) ?? track : null
+}
+
+/** Build the pads kit before the first hit (the armed prewarm only covers the armed track). */
+let _padsPrewarmSig = null
+function prewarmPads() {
+  if (!AudioEngine.getContext()) return
+  const track = _hot.byId.get(padsTrackIdNow())
+  const sig = track && `${track.id}|${_hot.sigs.get(track.id)}`
+  if (!track || (sig === _padsPrewarmSig && _liveInstruments.has(track.id))) return
+  const entry = liveEntryFor(track)
+  _padsPrewarmSig = entry ? sig : null
+  Promise.resolve(entry?.inst.prewarm?.()).catch(() => {})
 }
 
 const padsLoopBeats = () => _hot.pads.loopBars * _hot.beatsPerBar
@@ -1140,11 +1161,13 @@ const padsDims = () => ({ loopBars: _hot.pads.loopBars, beatsPerBar: _hot.beatsP
 const commitPadsPass = () => _padsSession?.commit(_hot.pads.loopBars, _hot.beatsPerBar)
 
 /** The matching release of a view pad (pointer up, key up): a note-off like a hardware pad's, so Repeat lets go. */
+const _padsPressTargets = new Map()
 function padsRelease(note) {
-  const target = padsTrack()
+  const target = _padsPressTargets.get(note)
+  _padsPressTargets.delete(note)
   if (!target) return
   document.dispatchEvent(new CustomEvent('midi-event', {
-    detail: { kind: 'note-off', channel: target.midiChannel ?? 0, pitch: note, velocity: 0, source: 'pads-view' }
+    detail: { kind: 'note-off', channel: target.midiChannel ?? 0, pitch: note, velocity: 0, source: 'pads-view', trackId: target.id }
   }))
 }
 
@@ -1153,8 +1176,9 @@ function padsTrigger(note, velocity) {
   ensureAudio()
   const target = padsTrack()
   if (!target) return
+  _padsPressTargets.set(note, target)
   document.dispatchEvent(new CustomEvent('midi-event', {
-    detail: { kind: 'note-on', channel: target.midiChannel ?? 0, pitch: note, velocity, source: 'pads-view' }
+    detail: { kind: 'note-on', channel: target.midiChannel ?? 0, pitch: note, velocity, source: 'pads-view', trackId: target.id }
   }))
 }
 
@@ -1162,14 +1186,13 @@ const canRecordPadsHit = (detail, trackId) => canRecordHit({
   mode: _currentMode,
   layerOn: _padsView?.layerOn(),
   playing: _loopPlayer?.isPlaying(),
-  armedId: _hot.armedId,
-  armedType: _hot.byId.get(_hot.armedId)?.instrument?.type
+  padsId: padsTrackIdNow()
 }, detail, trackId)
 
 /** Tee from handleMidiEvent: flash the pad, and record it when Layer is armed over a running loop. */
 /** `rawPitch` is the pad before Ladder/Full shaping: lessons score the pad the player hit. */
 function padsNoteOn(trackId, detail, time, rawPitch = detail.pitch) {
-  if (trackId !== _hot.armedId || !_padsView) return
+  if (trackId !== padsTrackIdNow() || !_padsView) return
   _padsView.flashPad(detail.pitch, detail.velocity)
   if (_lessons?.active() && _loopPlayer.isPlaying() && rawPitch >= 36 && rawPitch < 52) {
     _loopPlayer.syncBpm()
@@ -1287,6 +1310,30 @@ function putSlots(kitId, slots, label) {
   refreshPadLeds()
 }
 
+/** Selected-pad edits: slotsOf(kit) -> { note: slot | null } (pads/kit.js), one undo step. Creates the Pads track if needed. */
+function editPadSlots(slotsOf, label) {
+  const kitId = padsKitId() ?? (padsTrack() && padsKitId())
+  if (!kitId) return
+  putSlots(kitId, slotsOf(kitFor(kitId, _hot.kits)), label)
+}
+
+/** Assign: the instrument browser in pick mode; the picked instrument plays at a fixed pitch on that pad. */
+function assignPad(note) {
+  _instrumentBrowser?.open({
+    title: `ASSIGN PAD ${BANK_LETTERS[Math.floor((note - 36) / 16)] ?? ''}${((note - 36) % 16) + 1}`,
+    filter: row => row.kind !== 'fm1',   // an FM-1 is one device per track, not a pad voice
+    onPick: row => {
+      const instrument = row.instrument
+      if (!instrument || instrument.type === 'kit') return
+      // A drum palette only answers its GM notes: keep the pad's own note when it can, else the kick.
+      const palette = instrument.type === 'palette' ? Palettes[instrument.paletteKey || 'classic'] : null
+      const pitch = !palette || paletteAcceptsNote(palette, 60) ? 60 : paletteAcceptsNote(palette, note) ? note : 36
+      editPadSlots(() => ({ [note]: instrumentSlot({ instrument, note: pitch, name: row.label }) }), 'Assign pad')
+    }
+  })
+}
+const BANK_LETTERS = ['A', 'B', 'C', 'D']
+
 /** One audition source at a time, 10 ms fade-out at the region end. */
 let _auditionSrc = null
 function stopAudition() {
@@ -1314,8 +1361,8 @@ function auditionRegion(buffer, start, end) {
 const trimmedOf = buffer => trimEnd(mono(Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))))
 
 async function onPadsDropFile(file, { pad = null, note = null, count = 1 } = {}) {
-  const kitId = armedKitId()
-  if (!kitId) return showToast('Arm a kit track first')
+  const kitId = padsKitId() ?? (padsTrack() && padsKitId())   // a fresh project gets its Pads track here
+  if (!kitId) return showToast('No kit track for the pads')
   if (count > 1) showToast(`One file at a time — used ${file.name}`)
   const got = await decodeDropped(file, pad == null ? undefined : { maxBytes: MAX_PAD_BYTES })
   if (got.error) return showToast(got.error)
@@ -1340,16 +1387,11 @@ async function onPadsDropFile(file, { pad = null, note = null, count = 1 } = {})
 }
 
 async function applySlice({ regions, sampleRate, name, bytes }) {
-  const kitId = armedKitId()
+  const kitId = padsKitId() ?? (padsTrack() && padsKitId())
   if (!kitId) return
   let stored
   try { stored = await putUserSample({ name, type: 'audio/*', bytes }) } catch { return showToast('Could not store sample') }
   putSlots(kitId, sliceSlots(regions, sampleRate, { sampleId: stored.id, name }), 'Slice sample')
-}
-
-function armedKitId() {
-  const instrument = _hot.byId.get(_hot.armedId)?.instrument
-  return instrument?.type === 'kit' ? instrument.kitId : null
 }
 
 /** Hold state of Repeat. Pressing it with pads already down repeats them. */
@@ -1368,7 +1410,7 @@ function runKnobEffects(effects) {
     if (fx.type === 'pads') commands.push(SetPadsSettings(fx.patch))
     else if (fx.type === 'bpm') { if (midiTakeOpen()) showToast('STOP RECORDING TO CHANGE TEMPO'); else commands.push(SetBpm(fx.bpm)) }
     else if (fx.type === 'slot') {
-      const kitId = armedKitId()
+      const kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
       const def = kit?.slots?.[fx.note]
       if (!def) continue
@@ -1384,7 +1426,7 @@ function runKnobEffects(effects) {
 /** What pads/knob-roles.js needs: the selected pad's slot as { voice, params }, with the performance layer as params. */
 function knobContext() {
   const note = _padsView?.selectedNote?.() ?? 36
-  const kitId = armedKitId()
+  const kitId = padsKitId()
   const def = kitId && kitFor(kitId, _hot.kits)?.slots?.[note]
   const perf = def?.perf ?? {}
   const slot = def ? { voice: def.voice, params: { tuneSt: perf.tuneSt ?? 0, decayMul: perf.decayMul ?? 1, filterMul: perf.filterMul ?? 1, level: perf.level ?? 1 } } : null
@@ -1395,9 +1437,10 @@ const padsKnob = (index, delta) => runKnobEffects(applyKnob?.(index, delta, knob
 
 /** A repeat tick, played exactly like a live hit: routing, Layer recording and the pad flash all apply. */
 function padsRepeatHit(note, velocity, time) {
-  const channel = _hot.byId.get(_hot.armedId)?.midiChannel ?? 0
+  const track = _hot.byId.get(padsTrackIdNow())
+  if (!track) return
   document.dispatchEvent(new CustomEvent('midi-event', {
-    detail: { kind: 'note-on', channel, pitch: note, velocity, source: 'repeat', audioTime: time }
+    detail: { kind: 'note-on', channel: track.midiChannel ?? 0, pitch: note, velocity, source: 'repeat', audioTime: time, trackId: track.id }
   }))
 }
 
@@ -1470,10 +1513,10 @@ function initPadsView() {
     bpm: () => _hot.bpm,
     beatsPerBar: () => _hot.beatsPerBar,
     loopBeats: padsLoopBeats,
-    notes: () => _padsSession.notes(_hot.armedId),
+    notes: () => _padsSession.notes(padsTrackIdNow()),
     playHit: (pitch, velocity, time) => {
       if (_hot.pads.muted?.includes(pitch)) return   // muted pads stay in the loop, silent
-      const track = _hot.byId.get(_hot.armedId)
+      const track = _hot.byId.get(padsTrackIdNow())
       const entry = track && liveEntryFor(track)
       try { entry?.inst.hit?.(pitch, velocity, time) } catch (err) {}
     },
@@ -1483,24 +1526,27 @@ function initPadsView() {
     // Wipe-while-held erases whatever the playhead just passed.
     onTick: (fromBeat, toBeat) => {
       _lessons?.tick(toBeat)
-      if (!_padsView?.isWiping() || !_hot.armedId) return
-      _padsSession.wipe(_hot.armedId, { pitches: _padsView.wipePitches(), fromBeat, toBeat, loopBeats: padsLoopBeats() }, padsDims())
+      const padsId = padsTrackIdNow()
+      if (!_padsView?.isWiping() || !padsId) return
+      _padsSession.wipe(padsId, { pitches: _padsView.wipePitches(), fromBeat, toBeat, loopBeats: padsLoopBeats() }, padsDims())
     }
   })
   _padsView = new PadsView(container, {
     triggerPad: padsTrigger,
     releasePad: padsRelease,
-    getKit: () => {
-      const instrument = _hot.byId.get(_hot.armedId)?.instrument
-      return kitFor(instrument?.type === 'kit' ? instrument.kitId : DEFAULT_KIT_ID, _hot.kits)
-    },
-    getNotes: () => _padsSession.notes(_hot.armedId),
+    getKit: () => kitFor(padsKitId() ?? DEFAULT_KIT_ID, _hot.kits),
+    getNotes: () => _padsSession.notes(padsTrackIdNow()),
     getBeat: () => (_loopPlayer.isPlaying() ? _loopPlayer.currentBeat() : null),
     canUndo: () => _padsSession.canUndo(),
     onUndo: () => { _padsSession.undo(); _padsView.drawStrip() },
     onLayerChange: on => { if (!on) commitPadsPass() },
     onKnob: padsKnob,
     onDropFile: onPadsDropFile,
+    onAssign: assignPad,
+    onClear: note => editPadSlots(() => ({ [note]: null }), 'Clear pad'),
+    onSetVoice: (note, voice) => editPadSlots(() => ({ [note]: voiceSlot(voice) }), 'Set pad voice'),
+    onCopy: (from, to) => editPadSlots(kit => copySlot(kit, from, to), 'Copy pad'),
+    onSwap: (a, b) => editPadSlots(kit => swapSlots(kit, a, b), 'Swap pads'),
     getBpm: () => _hot.bpm,
     onAction: (action, payload) => {
       if (action === 'repeat') setRepeatHeld(!!payload?.pressed)
@@ -1524,8 +1570,8 @@ function initLessons() {
     getBpm: () => _hot.bpm,
     getLoopBeats: padsLoopBeats,
     getBeatsPerBar: () => _hot.beatsPerBar,
-    getClipPads: () => new Set((_padsSession?.notes(_hot.armedId) ?? []).map(n => n.pitch - 36).filter(p => p >= 0 && p < 16)),
-    getSamplePads: () => { const id = armedKitId(); return samplePadsOf(id && kitFor(id, _hot.kits)) },
+    getClipPads: () => new Set((_padsSession?.notes(padsTrackIdNow()) ?? []).map(n => n.pitch - 36).filter(p => p >= 0 && p < 16)),
+    getSamplePads: () => { const id = padsKitId(); return samplePadsOf(id && kitFor(id, _hot.kits)) },
     applySetup: lesson => {
       ProjectStore.dispatchBatch([
         SetBpm(lesson.bpm),
@@ -2000,6 +2046,7 @@ function switchMode(mode) {
   _padsView?.setActive(mode === 'pads')
   _seqView?.setPlaying(!!_seqLoop?.isPlaying())
   _seqView?.setActive(mode === 'sequencer')
+  if (mode === 'pads') prewarmPads()
   syncTransportPressed()
   if (mode === 'arrange') {
     // The rack is a sibling of #arrange-view, both flex: 1 — leaving it visible
@@ -2402,13 +2449,13 @@ function linkPads() {
   _padMirror = createLedMirror({
     link,
     colours: () => {
-      const kitId = armedKitId()
+      const kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
       return kit ? padColours(kit) : null
     },
     // Pad i is the same colour in every bank; muted/hasSound follow the bank the view shows.
     patterns: () => {
-      const kitId = armedKitId()
+      const kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
       const wiping = !!_padsView?.isWiping()
       const wiped = _padsView?.wipePitches()
@@ -2429,8 +2476,7 @@ function linkPads() {
 async function refreshPadLeds() {
   const link = _padLink
   if (!link) return
-  const instrument = _hot.byId.get(_hot.armedId)?.instrument
-  _padKitId = instrument?.type === 'kit' ? instrument.kitId : null
+  _padKitId = padsKitId()
   const kit = _padKitId ? kitFor(_padKitId, _hot.kits) : null
   const seq = ++_padSeq
   // Only a kit is laid out as 16 pads; anything else hears the device's own notes.
@@ -2499,6 +2545,8 @@ function initMidi() {
     if (e.detail.device) _lastDevice = e.detail.device
     // Encoders, buttons and pressure of a recognised controller; its pads fall through.
     if (_padsRouter?.handle(e.detail)) return
+    // Pads-view hits name their track: no channel sustain (CC64 from the keys must not hold a pad).
+    if (e.detail.trackId) return handleMidiEvent(e.detail)
     const { state, emit } = holdReducer(_holdState, e.detail)
     _holdState = state
     for (const event of emit) handleMidiEvent(event)
@@ -2550,7 +2598,9 @@ function initMidi() {
     // Auto-provision: a note into an empty project makes the track it belongs
     // on, once. Note-offs never provision — they can only follow a note-on.
     if (detail.kind === 'note-on') {
-      if (!_hot.midiTracks.length) ensureMidiTrack()
+      if (!detail.trackId && SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel && !padsTrackIdNow() &&
+          !_hot.midiTracks.some(t => (detail.deviceKey !== undefined && t.midiDevice === detail.deviceKey) || t.midiChannel === SMC_PAD.pads.channel)) padsTrack()
+      if (!_hot.midiTracks.length && !detail.trackId) ensureMidiTrack()
       // A hardware octave button has to be visible: scroll the key window to
       // the note instead of letting it disappear. Pads send percussion notes
       // that have nothing to do with the keys, so they are exempt.
@@ -2559,11 +2609,14 @@ function initMidi() {
     }
     // Hot path: no store reads. Removed tracks are pruned by the store subscriber.
     const midiTracks = _hot.midiTracks
-    const routeKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}`
-    const ids = detail.kind === 'note-off'
-      ? (_soundingRoutes.get(routeKey) || midiRouteIds(detail, midiTracks))
-      : midiRouteIds(detail, midiTracks)
-    if (detail.kind === 'note-on') _soundingRoutes.set(routeKey, ids)
+    // A pads-view hit names its track; the keys keep routing by channel (and device) to the armed one.
+    // The trackId suffix keeps a pad hit and a key on the same channel and pitch apart.
+    const routeKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}:${detail.trackId ?? ''}`
+    const route = () => (detail.trackId
+      ? (_hot.byId.has(detail.trackId) ? [detail.trackId] : [])
+      : midiRouteIds(detail, midiTracks))
+    const ids = detail.kind === 'note-off' ? (_soundingRoutes.get(routeKey) || route()) : route()
+    if (detail.kind === 'note-on' && detail.source !== 'repeat') _soundingRoutes.set(routeKey, ids)
     else if (detail.kind === 'note-off') _soundingRoutes.delete(routeKey)
 
     for (const trackId of ids) {
@@ -2578,8 +2631,8 @@ function initMidi() {
 
       try {
         if (detail.kind === 'note-on') {
-          // Pads view, armed kit only: Full / Ladder / Repeat press, once, before the voice.
-          if (_currentMode === 'pads' && trackId === _hot.armedId && track.instrument?.type === 'kit') {
+          // Pads view, pads kit track only: Full / Ladder / Repeat press, once, before the voice.
+          if (_currentMode === 'pads' && trackId === padsTrackIdNow()) {
             if (_padsView?.overlayActive?.()) {   // pads are a menu while Overlay is held
               if (detail.source !== 'repeat') _padsView.pickPad(padOf(detail.pitch))   // on-screen pads already picked in the view
               continue
@@ -2917,8 +2970,8 @@ function boot() {
     syncMixerStrips(state)
     syncInstrumentUi()
     prewarmArmed()
-    const armed = _hot.byId.get(_hot.armedId)?.instrument
-    if (_padLink && (armed?.type === 'kit' ? armed.kitId : null) !== _padKitId) refreshPadLeds()
+    if (_currentMode === 'pads') prewarmPads()
+    if (_padLink && padsKitId() !== _padKitId) refreshPadLeds()
     // A removed track must go quiet immediately. Pruning only inside the MIDI
     // handler left a deleted track sounding until the next incoming event —
     // with no controller attached, forever.

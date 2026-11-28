@@ -195,6 +195,19 @@ describe('instrumentFor kit', () => {
     expect(sources.length).toBeGreaterThan(0)
   })
 
+  it('a kit slot holding a palette plays it through the same factory, at the slot pitch', () => {
+    const { ctx } = kitCtx()
+    const { voices, palettes } = paletteDeps()
+    const kits = { pk: { id: 'pk', slots: { 36: { voice: 'instrument', instrument: { type: 'palette', paletteKey: 'classic' }, note: 64, name: 'Lead' } } } }
+    const inst = instrumentFor({ type: 'kit', kitId: 'pk' }, { palettes, ctx, output: ctx.createGain(), kits })
+    inst.noteOn(36, 100, 0)
+    expect(voices).toHaveLength(1)
+    const freq = palettes.classic.createVoice.mock.calls[0][2]
+    expect(freq).toBeCloseTo(440 * 2 ** ((64 - 69) / 12))
+    inst.dispose()
+    expect(voices[0].stopped).toBe(true)   // the gate's release, or the dispose
+  })
+
   it('an unknown kit builds nothing', () => {
     const { ctx } = kitCtx()
     expect(instrumentFor({ type: 'kit', kitId: 'nope' }, { ctx, output: {} })).toBeNull()

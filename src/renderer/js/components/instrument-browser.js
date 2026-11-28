@@ -87,16 +87,38 @@ export class InstrumentBrowser {
     this.el.addEventListener('keydown', event => this.onKeyDown(event))
   }
 
-  open() {
+  /**
+   * Pick mode: with onPick, choosing a row calls onPick(row) and touches no track
+   * (the Pads view assigns a pad this way). filter(row) hides rows; title replaces the heading.
+   */
+  open({ onPick, title, filter } = {}) {
     if (!this.el || this.el.open) return // showModal throws on an open dialog
     this.favourites = readList(FAV_KEY)
     this.recent = readList(RECENT_KEY)
-    const opened = openDialog(BROWSER_DIALOG_ID, { onClose: () => this.stopAudition() })
-    if (!opened) return
+    this._pick = onPick ?? null
+    this._filter = filter ?? null
+    const opened = openDialog(BROWSER_DIALOG_ID, { onClose: () => { this.stopAudition(); this._setPickMode(null, null) } })
+    if (!opened) { this._setPickMode(null, null); return }
+    this._setPickMode(onPick, title)
     this.search.value = ''
     this.highlight = 0
     this.refresh()
     this.search.focus()
+  }
+
+  /** Pick mode hides what acts on the armed track (settings, save patch) and retitles the dialog. */
+  _setPickMode(onPick, title) {
+    this._pick = onPick ?? null
+    if (!onPick) this._filter = null
+    const heading = this.el.querySelector('#ib-title')
+    if (heading) {
+      this._title ??= heading.textContent
+      heading.textContent = onPick ? (title || 'PICK INSTRUMENT') : this._title
+    }
+    for (const sel of ['#ib-settings-btn', '#ib-save-btn', '#ib-save-name']) {
+      const node = this.el.querySelector(sel)
+      if (node) node.hidden = !!onPick
+    }
   }
 
   stopAudition() {
@@ -117,6 +139,7 @@ export class InstrumentBrowser {
   /** Saving is naming a copy of the armed track's current patch — the same
    *  "one selection" the rest of this dialog reads from, no separate list. */
   savePreset() {
+    if (this._pick) return
     const track = this.deps.ensureTrack?.()
     if (!track || track.instrument?.type !== 'palette') return
     const name = this.saveName?.value.trim() || `${track.instrument.paletteKey} patch`
@@ -140,6 +163,7 @@ export class InstrumentBrowser {
     })
     if (scope.only === 'fav') rows = rows.filter(row => this.favourites.includes(row.key))
     if (scope.only === 'recent') rows = rows.filter(row => this.recent.includes(row.key))
+    if (this._filter) rows = rows.filter(this._filter)
     this.rows = rows
     if (this.highlight >= rows.length) this.highlight = Math.max(0, rows.length - 1)
     this.render()
@@ -263,6 +287,16 @@ export class InstrumentBrowser {
 
   assign(row, newTrack) {
     if (!row) return
+    if (this._pick) {
+      const pick = this._pick
+      this._pick = null
+      this.recent = [row.key, ...this.recent.filter(key => key !== row.key)].slice(0, RECENT_MAX)
+      writeList(RECENT_KEY, this.recent)
+      this.stopAudition()
+      closeDialog(BROWSER_DIALOG_ID)
+      pick(row)
+      return
+    }
     const track = newTrack ? this.deps.addTrack?.() : this.deps.ensureTrack?.()
     // RECENT is a list of what was played, not of what was highlighted — an
     // assignment that never landed on a track does not belong in it.
