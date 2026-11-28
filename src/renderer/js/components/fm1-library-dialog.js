@@ -45,10 +45,11 @@ function link(url, label = 'Source') {
 }
 
 // onChange(): firmware was installed or removed (the app re-acquires the armed track's device).
-export function createFm1LibraryDialog({ root = document, store, seedCatalog, toast = () => {}, onChange = () => {}, pickFile, pickCatalogFile, download = downloadFirmware } = {}) {
+export function createFm1LibraryDialog({ root = document, store, seedCatalog, toast = () => {}, onChange = () => {}, onUse = () => {}, pickFile, pickCatalogFile, download = downloadFirmware } = {}) {
   const $ = sel => root.querySelector(`#${FM1_LIBRARY_DIALOG_ID} ${sel}`)
   const search = $('.fm1-search'), list = $('.fm1-list'), detail = $('.fm1-detail')
   const importBtn = $('.fm1-import'), catalogBtn = $('.fm1-import-catalog')
+  const downloadBtn = $('.fm1-download')
   let installed = [], catalogs = [], selected = null, confirming = null, refocus = false
   let activeDownload = null, downloadStatus = ''
 
@@ -57,6 +58,7 @@ export function createFm1LibraryDialog({ root = document, store, seedCatalog, to
   function renderDetail(all) {
     detail.replaceChildren()
     const row = all.find(r => r.key === selected)
+    downloadBtn.hidden = true
     if (confirming && row?.key === confirming) {
       detail.append(el('span', null, 'Projects may reference this firmware. Remove it anyway?'))
     } else if (row && !row.installed) {
@@ -66,15 +68,14 @@ export function createFm1LibraryDialog({ root = document, store, seedCatalog, to
       if (row.packageUrl) {
         if (!canDownload()) detail.append(el('p', null, DOWNLOAD_UNAVAILABLE))
         else {
-          const button = el('button', 'btn', activeDownload ? 'Cancel download' : 'Download and install')
-          button.type = 'button'
-          button.onclick = () => activeDownload ? activeDownload.abort() : downloadRow(row)
-          detail.append(button)
+          downloadBtn.hidden = false
+          downloadBtn.textContent = activeDownload ? 'Cancel download' : 'Download and install'
+          downloadBtn.onclick = () => activeDownload ? activeDownload.abort() : downloadRow(row)
           if (downloadStatus) detail.append(el('span', null, downloadStatus))
         }
       }
-    } else if (row?.unverifiedDownload) {
-      detail.append(el('span', null, 'Unverified download'))
+    } else if (row?.installed) {
+      detail.append(el('span', null, `${row.unverifiedDownload ? 'Unverified download. ' : ''}Use & play assigns this firmware to the armed MIDI track and opens the FM-1 device.`))
     }
   }
 
@@ -95,6 +96,11 @@ export function createFm1LibraryDialog({ root = document, store, seedCatalog, to
       const a = link(r.sourceUrl)
       if (a) li.append(a)
       if (r.installed && r.installedId) {
+        const use = el('button', 'btn fm1-use', 'Use & play')
+        use.type = 'button'
+        use.setAttribute('aria-label', `Use ${r.name} on the armed track`)
+        use.addEventListener('click', () => onUse(r.installedId))
+        li.append(use)
         const rm = el('button', 'btn fm1-remove', confirming === r.key ? 'Confirm remove' : 'Remove')
         rm.type = 'button'
         rm.addEventListener('click', () => remove(r))

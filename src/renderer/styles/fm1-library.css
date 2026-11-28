@@ -19,4 +19,6 @@
 .fm1-row[data-status$="broken"] .fm1-chip { color: var(--text); border-style: dashed; }
 .fm1-link { font-size: 11px; color: var(--text); }
 .fm1-detail { min-height: 1.5em; }
+.fm1-actions { flex-wrap: wrap; }
+.fm1-download[hidden] { display: none; }
 @media (max-width: 480px) { .fm1-row { flex-direction: column; align-items: flex-start; } .fm1-pick { flex: 0 0 auto; } }

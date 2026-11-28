@@ -12,6 +12,11 @@ vi.mock('../src/renderer/js/fm1/fwsc.js', () => ({
     ? { ok: false, reason: 'unsupported-target', identity: 'SMK-37 Pro_016' }
     : u8[1] === 8 ? { ok: false, reason: 'bad-header' } : { ok: true, identity: 'FM-1_918', target: 'FM-1', product: '918' }
 }))
+vi.mock('../src/renderer/js/fm1/download.js', () => ({
+  canDownload: () => true,
+  downloadFirmware: vi.fn(),
+  DOWNLOAD_UNAVAILABLE: 'Download unavailable'
+}))
 vi.mock('../src/renderer/js/fm1/catalog.js', () => ({
   parseCatalog: text => { try { const c = JSON.parse(text); return c.catalogId ? { ok: true, catalog: c } : { ok: false, reason: 'schema' } } catch { return { ok: false, reason: 'json' } } },
   reconcileCatalog: (stored, inc) => stored && stored.version > inc.version
@@ -21,7 +26,7 @@ vi.mock('../src/renderer/js/fm1/catalog.js', () => ({
   filterRows: (rows, q) => rows.filter(r => `${r.name} ${r.author} ${r.licenseId}`.toLowerCase().includes((q || '').toLowerCase())),
   libraryRows: ({ catalogs, installed }) => [
     ...installed.map(r => ({ key: r.id, name: r.name, author: '', version: '', licenseId: null, sourceUrl: null, installed: true, installedId: r.id, status: 'installed-untested' })),
-    ...catalogs.flatMap(c => c.entries).filter(e => !installed.some(r => r.sha256 === e.sha256)).map(e => ({ key: `cat:${e.id}`, name: e.name, author: e.author, version: e.version, licenseId: e.licenseId, sourceUrl: e.sourceUrl, installed: false, status: 'available' }))
+    ...catalogs.flatMap(c => c.entries).filter(e => !installed.some(r => r.sha256 === e.sha256)).map(e => ({ key: `cat:${e.id}`, name: e.name, author: e.author, version: e.version, licenseId: e.licenseId, sourceUrl: e.sourceUrl, packageUrl: e.packageUrl, installed: false, status: 'available' }))
   ]
 }))
 
@@ -29,9 +34,9 @@ const { createFirmwareStore } = await import('../src/renderer/js/fm1/firmware-st
 const { createFm1LibraryDialog, importMessage } = await import('../src/renderer/js/components/fm1-library-dialog.js')
 
 const MARKUP = `<dialog id="fm1-library-dialog"><input class="fm1-search"><ul class="fm1-list"></ul><p class="fm1-detail"></p>
-  <button class="fm1-import"></button><button class="fm1-import-catalog"></button></dialog>`
+  <div class="fm1-actions"><button class="fm1-import"></button><button class="fm1-import-catalog"></button><button class="fm1-download" hidden></button></div></dialog>`
 const seed = { catalogId: 'synth-seed', version: '1', entries: [
-  { id: 'a/felucca', name: 'Felucca', author: 'hugelton', version: '1.8.4', licenseId: 'GPL-3.0', sourceUrl: 'https://github.com/hugelton/Felucca' },
+  { id: 'a/felucca', name: 'Felucca', author: 'hugelton', version: '1.8.4', licenseId: 'GPL-3.0', sourceUrl: 'https://github.com/hugelton/Felucca', packageUrl: 'https://github.com/hugelton/Felucca/file.fwsc' },
   { id: 'b/sloop', name: 'SLOOP', author: 'someone', version: '2.8.5', licenseId: null, sourceUrl: 'javascript:alert(1)' }
 ] }
 const fileOf = (bytes, name = 'x.fwsc') => ({ name, size: bytes.length, arrayBuffer: async () => new Uint8Array(bytes).buffer })
@@ -64,6 +69,18 @@ describe('fm1 library dialog', () => {
     expect(document.querySelectorAll('.fm1-lic')[1].textContent).toBe('licence unknown')
   })
 
+  it('hides the download button until a downloadable row is selected', async () => {
+    const style = document.createElement('style')
+    style.textContent = readFileSync(join(__dirname, '../src/renderer/styles/base.css'), 'utf8') + readFileSync(join(__dirname, '../src/renderer/styles/fm1-library.css'), 'utf8')
+    document.head.append(style)
+    try {
+      await dlg.open()
+      expect(getComputedStyle($('.fm1-download')).display).toBe('none')
+      document.querySelector('.fm1-pick').click()
+      expect(getComputedStyle($('.fm1-download')).display).toBe('inline-flex')
+    } finally { style.remove() }
+  })
+
   it('search filters', async () => {
     await dlg.open()
     $('.fm1-search').value = 'huge'
@@ -85,6 +102,21 @@ describe('fm1 library dialog', () => {
     document.querySelector('.fm1-pick').click()
     expect($('.fm1-detail').textContent).toContain('Get it from the source page, then Import firmware.')
     expect($('.fm1-detail a').href).toBe('https://github.com/hugelton/Felucca')
+    expect($('.fm1-download').hidden).toBe(false)
+    expect($('.fm1-download').parentElement).toBe($('.fm1-import').parentElement)
+    expect($('.fm1-download').textContent).toBe('Download and install')
+  })
+
+  it('offers installed firmware for the armed track', async () => {
+    const onUse = vi.fn()
+    const d = createFm1LibraryDialog({ store, seedCatalog: seed, toast, onUse, pickFile: async () => picked, pickCatalogFile: async () => null })
+    await d.open()
+    picked = fileOf([5, 1, 1], 'Mine.fwsc')
+    $('.fm1-import').click(); await tick()
+    const record = (await store.list())[0]
+    expect($('.fm1-use').getAttribute('aria-label')).toBe('Use Mine on the armed track')
+    $('.fm1-use').click()
+    expect(onUse).toHaveBeenCalledWith(record.id)
   })
 
   it('import success lists the new row without reload; duplicate and failures toast', async () => {

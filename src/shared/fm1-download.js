@@ -28,6 +28,7 @@ export async function downloadFm1Firmware(entryId, catalog, { fetchFn = fetch, s
       url = allowedUrl(location, url)
       await response.body?.cancel()
     }
+    if (response.status === 404) throw new Error('Firmware package is no longer available; check the source for a newer version')
     if (!response.ok || !response.body) throw new Error(`Firmware download failed (${response.status})`)
     const encoding = response.headers.get('content-encoding')
     const length = !encoding || encoding === 'identity' ? Number(response.headers.get('content-length')) || undefined : undefined
