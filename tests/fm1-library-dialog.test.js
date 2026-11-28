@@ -34,7 +34,7 @@ const { createFirmwareStore } = await import('../src/renderer/js/fm1/firmware-st
 const { createFm1LibraryDialog, importMessage } = await import('../src/renderer/js/components/fm1-library-dialog.js')
 
 const MARKUP = `<dialog id="fm1-library-dialog"><input class="fm1-search"><ul class="fm1-list"></ul><p class="fm1-detail"></p>
-  <div class="fm1-actions"><button class="fm1-import"></button><button class="fm1-import-catalog"></button><button class="fm1-download" hidden></button></div></dialog>`
+  <div class="fm1-actions"><button class="fm1-import"></button><button class="fm1-import-catalog"></button><button class="btn fm1-download" hidden></button></div></dialog>`
 const seed = { catalogId: 'synth-seed', version: '1', entries: [
   { id: 'a/felucca', name: 'Felucca', author: 'hugelton', version: '1.8.4', licenseId: 'GPL-3.0', sourceUrl: 'https://github.com/hugelton/Felucca', packageUrl: 'https://github.com/hugelton/Felucca/file.fwsc' },
   { id: 'b/sloop', name: 'SLOOP', author: 'someone', version: '2.8.5', licenseId: null, sourceUrl: 'javascript:alert(1)' }
