@@ -53,10 +53,10 @@ Priority: **P0** = without it the view is not usable as an MPC; **P1** = expecte
 | Drag from a browser or file onto a pad | yes | file drop only, no visible hint | an "Drop sample" hint on empty pads; multi-file drop fills consecutive pads | P1 |
 | Empty pad state | yes | silent, no flash, no label | dim "empty" label, click opens Assign | P0 |
 | Clear, copy, swap pads | yes | `setKitSlot(null)` exists in the store but nothing in the UI calls it | context menu: clear / copy / paste / swap | P1 |
-| Kit save, load, browse, new | yes | dropdown with one entry (`default-909`) | new/duplicate/rename kit; kit list in the existing library | P1 |
+| Kit save, load, browse, new | yes | Kit dialog: picker, new, duplicate, rename, delete; stored in project | library browsing remains later | P1 |
 | Slice to a chosen pad or bank | yes | always bank A 1-16 | target = selected pad onward / current bank | P1 |
-| Pan, ADSR/one-shot vs gate, reverse | yes | tune, decay, filter, level only | pan + one-shot/gate first | P1 |
-| User choke and mute groups | yes | hat choke only | choke group number per pad | P1 |
+| Pan, ADSR/one-shot vs gate, reverse | yes | pan and one-shot/gate per pad, including playback | ADSR and reverse remain later | P1 |
+| User choke and mute groups | yes | choke groups 0-8 per pad; default hats share group 1 | mute groups remain later | P1 |
 | Velocity layers, round robin | differentiator | none | defer | P2 |
 | Samples saved with the project | yes (MPC/Live embed or collect) | IndexedDB only | include sample bytes in the project file, or warn on load when missing | P0 (data loss) |
 
@@ -66,7 +66,7 @@ Priority: **P0** = without it the view is not usable as an MPC; **P1** = expecte
 |---|---|---|---|---|
 | Velocity from on-screen pads | most (pointer Y position, or pressure) | fixed 108 | velocity from vertical hit position; Full Level already exists | P1 |
 | Note repeat with rate and swing | yes | yes (Repeat) | needs a clearer label, plus rate visible | P1 |
-| Pads as keyboard (one pad's sound played chromatically across the 16 pads) | yes | none | per-bank mode toggle: the selected pad's sound across 16 semitones | P1 |
+| Pads as keyboard (one pad's sound played chromatically across the 16 pads) | yes | KEYS maps selected sound across current bank; recorded offsets play in loop and timeline | none for F1 | P1 |
 | Pad mute/solo | yes | mute buried in Overlay → MENU | M/S on the selected-pad panel | P1 |
 | 16 Levels, scales/chords, aftertouch | differentiator | none (aftertouch parsed, not consumed) | defer | P2 |
 
@@ -140,4 +140,4 @@ Workstreams. Each runs in its own worktree/branch, parallel where files allow:
 | C | `mzakhar/sample-persist` | embed referenced user samples in saved projects, restore on open, warn on missing | — | shipped #67 |
 | D | `mzakhar/generic-sequencer` | remove the 909 view + synth-page Sequencer; new Sequencer tab over arrange clips; schema v8 migration of 909 patterns | — | shipped #70 |
 | E | `mzakhar/pads-loop` | play/stop in the Pads view, post-quantize, erase-while-held, slice to selected pad/bank, velocity from hit position | A | this branch |
-| F | this branch (F2) | kit management (new/rename, pan, one-shot/gate, choke groups, pads-as-keyboard); pad patterns as clips through D's Sequencer | A, D | F2 implemented; remaining kit management pending |
+| F | `mzakhar/kit-manage`, `mzakhar/pad-patterns` | kit management (new/rename, pan, one-shot/gate, choke groups, pads-as-keyboard); pad patterns as clips through D's Sequencer | A, D | F2 shipped #73; F1 this branch |

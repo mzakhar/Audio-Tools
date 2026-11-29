@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import ProjectStore, { migrate, CURRENT_VERSION, SetPadsSettings, SetKitSlot, SeedKit } from '../src/renderer/js/store/ProjectStore.js'
+import ProjectStore, { migrate, CURRENT_VERSION, SetPadsSettings, SetKitSlot, SeedKit, ManageKit, AddTrack, SetTrackInstrument } from '../src/renderer/js/store/ProjectStore.js'
 import { kitFor, KITS, DEFAULT_KIT_ID, instrumentSlot } from '../src/renderer/js/pads/kit.js'
 import { slotCommands } from '../src/renderer/js/pads/sample-drop.js'
 
@@ -106,5 +106,26 @@ describe('pads track id and instrument slots (no schema bump)', () => {
     const slots = ProjectStore.getState().kits[DEFAULT_KIT_ID].slots
     expect(slots[36]).toBeUndefined()
     expect(slots[38].voice).toBe('bd')
+  })
+})
+
+
+describe('kit management', () => {
+  it('creates independent copies, renames, deletes with track fallback, and undoes', () => {
+    const source = ProjectStore.getState().kits['default-909']
+    ProjectStore.dispatch(ManageKit('create', 'mine', { ...source, name: 'Mine' }))
+    ProjectStore.dispatch(SetKitSlot('mine', 36, { voice: 'cp' }))
+    expect(ProjectStore.getState().kits['default-909'].slots[36].voice).toBe('bd')
+    ProjectStore.dispatch(ManageKit('rename', 'mine', '  Kit  '))
+    expect(ProjectStore.getState().kits.mine.name).toBe('Kit')
+    const state = { ...ProjectStore.getState(), tracks: [{ id: 'a', instrument: { type: 'kit', kitId: 'mine' } }, { id: 'b', instrument: { type: 'kit', kitId: 'mine' } }] }
+    const deleted = ManageKit('delete', 'mine').execute(state)
+    expect(deleted.kits.mine).toBeUndefined()
+    expect(deleted.tracks.map(t => t.instrument.kitId)).toEqual(['default-909', 'default-909'])
+    expect(state.kits.mine).toBeTruthy()
+    ProjectStore.dispatch(ManageKit('delete', 'mine'))
+    ProjectStore.undo()
+    expect(ProjectStore.getState().kits.mine.name).toBe('Kit')
+    expect(ManageKit('delete', 'default-909').execute(state)).toBe(state)
   })
 })

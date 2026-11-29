@@ -888,6 +888,26 @@ export function SeedKit(kitId, kit) {
   }
 }
 
+/** Manage project kits; deletion also repairs every track that used the kit. */
+export function ManageKit(action, kitId, value) {
+  return {
+    label: `${action} kit`,
+    execute(state) {
+      if (kitId === 'default-909') return state
+      const next = JSON.parse(JSON.stringify(state))
+      next.kits ||= {}
+      if (action === 'create' && value && !next.kits[kitId]) next.kits[kitId] = JSON.parse(JSON.stringify({ ...value, id: kitId }))
+      else if (action === 'rename' && next.kits[kitId] && String(value || '').trim()) next.kits[kitId].name = String(value).trim()
+      else if (action === 'delete' && next.kits[kitId]) {
+        delete next.kits[kitId]
+        for (const track of next.tracks) if (track.instrument?.type === 'kit' && track.instrument.kitId === kitId) track.instrument.kitId = 'default-909'
+      }
+      return next
+    },
+    undo(state) { return state }
+  }
+}
+
 /** Replace one slot of a kit ({ voice, params, group?, open? }); null removes it. */
 export function SetKitSlot(kitId, note, slot) {
   return kitCommand(`Edit kit slot ${note}`, kitId, kit => {

@@ -131,6 +131,7 @@ export function commandItems(opts = {}) {
       enabled: true,
       visible: true,
     },
+    { id: 'kit', label: 'Kit\u2026', shortcut: null, group: 'setup', enabled: true, visible: true },
     {
       id: 'lessons',
       label: 'Lessons…',

@@ -444,6 +444,8 @@ material.
 
 ## Loop usability (workstream E)
 
+F1 kit management: KIT... and the menu open a native kit dialog for selection, empty kits, duplication, rename and deletion. Deleting a project kit moves every track using it to default-909. Slot and performance-knob edits on the default kit first copy it to a project kit and repoint the Pads track in the same undo step. Pan, one-shot/gate and choke group 0-8 are per pad; the default hats share group 1. KEYS maps the selected sound across the visible bank at semitone offsets, with note labels. Loop recordings retain the selected slot and offset for timeline playback. The project schema remains v8; legacy hat-group strings remain readable.
+
 Pads PLAY/STOP uses the global transport; Layer starts it with the configured count-in.
 QUANTIZE applies the current Snap grid, strength and Groove to the loop in one undo step.
 Hold ERASE and a pad while playing to remove that pad's passing notes; releasing ERASE commits one undo step.

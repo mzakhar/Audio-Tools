@@ -5,7 +5,7 @@ import { withAlpha } from './canvas-colors.js'
 import { REPEAT_RATES } from '../pads/repeat.js'
 import { ghostRects, markRects, biasPos, biasText } from '../pads/lesson-strip.js'
 import { KNOB_ROLES, knobLabel } from '../pads/knob-roles.js'
-import { slotLabel, VOICES } from '../pads/kit.js'
+import { slotLabel, VOICES, noteName } from '../pads/kit.js'
 import { createPatternControls } from './pattern-controls.js'
 import { activePattern } from '../sequencer/patterns.js'
 import { resolvePadsTrackId } from '../pads/pads-track.js'
@@ -107,6 +107,7 @@ export class PadsView {
     this.raf = null
     this._shiftHeld = false
     this.bank = 0
+    this.keys = false
     this.repeat = false
     this.overlay = false
     this.overlayMenu = 'MUTE'
@@ -209,7 +210,7 @@ export class PadsView {
     if (this.wiping) this.wipePads.add(note)
     const bank = Math.floor((note - FIRST_NOTE) / 16)
     if (bank < 0 || bank > 3) return
-    this._selected = note
+    if (!this.keys) this._selected = note
     if (bank !== this.bank) this.setBank(bank)
     this._syncSelected()
     this._syncKnobs()
@@ -277,7 +278,7 @@ export class PadsView {
       if (note !== from) this.opts[kind === 'copy' ? 'onCopy' : 'onSwap']?.(from, note)
       return this.selectPad(note)
     }
-    if (click) {
+    if (click && !this.keys) {
       this.selectPad(note)
       if (!this._slotOf(note)) return this.opts.onAssign?.(note)
     }
@@ -302,6 +303,10 @@ export class PadsView {
     this.el.slotName.textContent = `${BANKS[Math.floor(idx / 16)] ?? ''}${(idx % 16) + 1} ${slot ? slotLabel(slot) : 'empty'}`
     this.el.slotHint.textContent = this._pending ? `Pick a pad to ${this._pending.kind} with (Esc cancels)` : ''
     this.el.clear.disabled = !slot
+    for (const key of ['pan', 'gate', 'group']) this.el[key].disabled = !slot
+    this.el.pan.value = slot?.perf?.pan ?? 0
+    this.el.gate.value = slot?.gate ? 'gate' : 'one-shot'
+    this.el.group.value = slot?.group === 'hat' ? '1' : String(slot?.group ?? 0)
   }
 
   /** Overlay menu pick. */
@@ -339,9 +344,9 @@ export class PadsView {
     const p = this._pads
     this.padEls.forEach((el, i) => {
       const note = this._noteOf(i)
-      const slot = this._slotOf(note)
+      const slot = this._slotOf(this.keys ? this.selectedNote() : note)
       const voice = slot?.voice ?? ''
-      let name = slotLabel(slot)
+      let name = this.keys ? noteName((slot?.voice === 'instrument' ? Math.round((slot.note ?? 60) + (slot.perf?.tuneSt ?? 0)) : 60) + i) : slotLabel(slot)
       if (this.overlay) {
         const m = this.overlayMenu
         name = m === 'MUTE' ? name
@@ -472,6 +477,8 @@ export class PadsView {
               <button type="button" class="btn pads-lessons" data-help="lessons" aria-label="Lessons">LESSONS</button>
             </div>
             <div class="pads-slot" role="group" aria-label="Selected pad">
+              <button type="button" class="btn pads-kit" title="Manage kits">KIT\u2026</button>
+              <button type="button" class="btn pads-keys" aria-pressed="false" title="Play selected pad chromatically">KEYS</button>
               <output class="lcd pads-slot-name" aria-live="polite"></output>
               <button type="button" class="btn pads-assign" data-help="assign" aria-label="Assign an instrument to the selected pad">ASSIGN…</button>
               <label class="pads-field"><span class="micro-label">909</span>
@@ -480,6 +487,9 @@ export class PadsView {
               <button type="button" class="btn btn--danger pads-clear" data-help="clear" aria-label="Clear the selected pad">CLEAR</button>
               <button type="button" class="btn btn--toggle pads-copy" data-help="copy" aria-pressed="false" aria-label="Copy the selected pad to another pad">COPY</button>
               <button type="button" class="btn btn--toggle pads-swap" data-help="swap" aria-pressed="false" aria-label="Swap the selected pad with another pad">SWAP</button>
+              <label class="pads-field" title="Pan selected pad"><span class="micro-label">PAN</span><input class="pads-pan" type="range" min="-1" max="1" step="0.05" aria-label="Pad pan"></label>
+              <label class="pads-field" title="One-shot plays through; gate releases on lift"><span class="micro-label">PLAY</span><select class="pads-gate" aria-label="Pad playback"><option value="one-shot">One-shot</option><option value="gate">Gate</option></select></label>
+              <label class="pads-field" title="Pads in the same choke group stop each other"><span class="micro-label">CHOKE</span><select class="pads-group" aria-label="Choke group">${Array.from({ length: 9 }, (_, i) => opt(String(i))).join('')}</select></label>
               <span class="micro-label pads-slot-hint"></span>
             </div>
             <div class="pads-knobs" role="group" aria-label="Knobs">${knobs}</div>
@@ -495,6 +505,7 @@ export class PadsView {
       repeat: $('.pads-repeat'), full: $('.pads-full'), overlay: $('.pads-overlay'), overlayMenu: $('.pads-overlay-menu'),
       ladder: $('.pads-ladder'), rate: $('.pads-rate'), learn: $('.pads-learn'), lessons: $('.pads-lessons'), slice: $('.pads-slice'), file: $('.pads-file'), bias: $('.pads-bias'), help: $('.pads-help'),
       banks: [...this.container.querySelectorAll('.pads-bank')], knobs: [...this.container.querySelectorAll('.pads-knob')],
+      kit: $('.pads-kit'), keys: $('.pads-keys'), pan: $('.pads-pan'), gate: $('.pads-gate'), group: $('.pads-group'),
       slotName: $('.pads-slot-name'), slotHint: $('.pads-slot-hint'), assign: $('.pads-assign'), slotVoice: $('.pads-slot-voice'),
       slotSample: $('.pads-slot-sample'), clear: $('.pads-clear'), copy: $('.pads-copy'), swap: $('.pads-swap'),
     }
@@ -625,6 +636,11 @@ export class PadsView {
       else this.opts.onDropFile?.(file, { pad: (note - FIRST_NOTE) % 16, note })
     })
 
+    el.kit.addEventListener('click', () => this.opts.onKit?.())
+    el.keys.addEventListener('click', () => { this.keys = !this.keys; el.keys.setAttribute('aria-pressed', String(this.keys)); this.refreshKit() })
+    el.pan.addEventListener('change', () => this.opts.onPadSettings?.(this.selectedNote(), { pan: Number(el.pan.value) }))
+    el.gate.addEventListener('change', () => this.opts.onPadSettings?.(this.selectedNote(), { gate: el.gate.value === 'gate' }))
+    el.group.addEventListener('change', () => this.opts.onPadSettings?.(this.selectedNote(), { group: Number(el.group.value) }))
     // Selected-pad panel: the view only reports; app.js edits the kit.
     el.assign.addEventListener('click', () => this.opts.onAssign?.(this.selectedNote()))
     el.slotSample.addEventListener('click', () => { this._fileNote = this.selectedNote(); el.file.click() })
@@ -696,7 +712,7 @@ export class PadsView {
     const p = this._pads
     const slots = this.opts.getKit?.()?.slots ?? {}
     const notes = (this.opts.getNotes?.() ?? []).map(n => [n.pitch, n.startBeat, n.duration, n.velocity])
-    return JSON.stringify([Object.entries(slots).map(([n, s]) => [n, s.voice, s.sampleId, s.name, s.instrument, s.note]), this._selected, p.muted, p.ladder, this.bank, this.overlay, this.overlayMenu, p.loopBars, this._beatsPerBar, notes])
+    return JSON.stringify([Object.entries(slots).map(([n, s]) => [n, s.voice, s.sampleId, s.name, s.instrument, s.note, s.perf, s.gate, s.group]), this._selected, p.muted, p.ladder, this.bank, this.overlay, this.overlayMenu, p.loopBars, this._beatsPerBar, notes])
   }
 
   // ─── Loop strip ─────────────────────────────────────────────────────────

@@ -19,11 +19,12 @@ export function passIsEmpty(pass) {
 }
 
 /** Add a hit (velocity 0..127 in) snapped/swung and wrapped into the loop; returns a new pass. */
-export function passAddHit(pass, { pitch, velocity, beat }, { loopBeats, grid, strength, swing, id }) {
+export function passAddHit(pass, { pitch, velocity, beat, kitNote, pitchSt }, { loopBeats, grid, strength, swing, id }) {
   const snapped = snap(beat, { grid, strength, swing })
   const note = {
     id,
     pitch,
+    ...(kitNote === undefined ? {} : { kitNote, pitchSt }),
     velocity: Math.min(1, Math.max(0, velocity / 127)),
     startBeat: loopPosition(snapped, loopBeats),
     duration: grid,

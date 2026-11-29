@@ -5,8 +5,7 @@ import { INSTRUMENTS } from '../drums/tr909-kit.js'
 
 const DEFAULTS = Object.fromEntries(INSTRUMENTS.map(inst => [inst.id, inst.params]))
 
-// `params` overrides the 909 defaults for that voice. `group` + `open`: a
-// non-open hit in a group chokes the sounding open hit (hat 42/44 cut 46).
+// `params` overrides 909 defaults; group 1 links the three hats.
 const slot = (voice, params = {}, group, open) => ({ voice, params, ...(group ? { group } : {}), ...(open ? { open } : {}) })
 
 const MAIN = {
@@ -16,11 +15,11 @@ const MAIN = {
   39: slot('cp'),
   40: slot('sd', { tune: 0.62, snappy: 0.9 }),
   41: slot('lt'),
-  42: slot('ch', {}, 'hat'),
+  42: slot('ch', {}, 1),
   43: slot('lt', { tune: 0.5 }),
-  44: slot('ch', { decay: 0.06 }, 'hat'),
+  44: slot('ch', { decay: 0.06 }, 1),
   45: slot('mt'),
-  46: slot('oh', {}, 'hat', true),
+  46: slot('oh', {}, 1, true),
   47: slot('mt', { tune: 0.64 }),
   48: slot('ht'),
   49: slot('cr'),
@@ -79,6 +78,12 @@ export function slotLabel(slotDef) {
 }
 
 export const DEFAULT_KIT_ID = 'default-909'
+
+/** Legacy kits used the string hat; new kits use groups 1–8. */
+export const chokeGroup = def => def?.group === 'hat' ? 1 : (Number.isInteger(def?.group) && def.group >= 1 && def.group <= 8 ? def.group : 0)
+export const chokeTargets = (voices, pitch, group) => group ? voices.filter(v => v.pitch !== pitch && v.group === group) : []
+export const keyboardPad = (selected, index) => ({ note: selected, tuneSt: Math.max(0, Math.min(15, index)) })
+export const noteName = note => `${['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][((note % 12) + 12) % 12]}${Math.floor(note / 12) - 1}`
 
 /** Kit for an id, or null — an unknown kit is silent, like a missing pack. */
 export function kitFor(kitId, kits) {

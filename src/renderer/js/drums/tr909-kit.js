@@ -170,6 +170,7 @@ function kick(ctx, output, params, event, t) {
   const decay = 0.11 + params.decay * 0.85
   const f0 = 38 + params.tune * 34
   const osc = ctx.createOscillator()
+  if (event.pitchSt) osc.detune.value = event.pitchSt * 100
   const gain = ctx.createGain()
   const drive = ctx.createWaveShaper()
   drive.curve = driveCurve(ctx, 1.9)
@@ -213,6 +214,7 @@ function snare(ctx, output, params, event, t) {
   out.connect(output)
   const oscNodes = SNARE_OSCS.map(([freq, amp, dec]) => {
     const osc = ctx.createOscillator()
+    if (event.pitchSt) osc.detune.value = event.pitchSt * 100
     const gain = ctx.createGain()
     osc.type = 'triangle'
     osc.frequency.setValueAtTime(freq * scale * 1.18, t)
@@ -251,6 +253,7 @@ function tom(ctx, output, params, event, t, baseFreq) {
   out.connect(output)
   const oscNodes = TOM_RATIOS.map(([ratio, amp, decMul]) => {
     const osc = ctx.createOscillator()
+    if (event.pitchSt) osc.detune.value = event.pitchSt * 100
     const gain = ctx.createGain()
     osc.type = 'triangle'
     osc.frequency.setValueAtTime(freq * ratio * 1.42, t)
@@ -287,6 +290,7 @@ function rim(ctx, output, params, event, t) {
   // Two short pulses an octave apart, plus a noise tick. ~35 ms total.
   const oscNodes = [[220, 1], [440, 0.7]].map(([freq, amp]) => {
     const osc = ctx.createOscillator()
+    if (event.pitchSt) osc.detune.value = event.pitchSt * 100
     const gain = ctx.createGain()
     osc.type = 'square'
     osc.frequency.value = freq * (0.85 + params.tone * 0.5)
@@ -360,7 +364,7 @@ function metallic(ctx, output, params, event, t, kind) {
   const gain = ctx.createGain()
   src.buffer = metalBuffer(ctx, spec.rom)
   // TUNE is the ROM clock rate, exactly as on the hardware.
-  src.playbackRate.value = 0.75 + params.tune * 0.7
+  src.playbackRate.value = (0.75 + params.tune * 0.7) * 2 ** ((event.pitchSt || 0) / 12)
   hp.type = 'highpass'; hp.frequency.value = spec.hp; hp.Q.value = 0.7
   lp.type = 'lowpass'; lp.frequency.value = 13500
   gain.gain.setValueAtTime(v * spec.amp, t)
@@ -382,8 +386,8 @@ function metallic(ctx, output, params, event, t, kind) {
   src.stop(t + decay + 0.05)
   const handle = { stop(time = ctx.currentTime) { voiceStop([src], gain, time, 0.008) } }
   src.onended = () => cleanup([src, hp, lp, ...extra, gain])
-  if (kind === 'ch' && activeOpenHat) activeOpenHat.stop(t)
-  if (kind === 'oh') activeOpenHat = handle
+  if (!event.kitManaged && kind === 'ch' && activeOpenHat) activeOpenHat.stop(t)
+  if (!event.kitManaged && kind === 'oh') activeOpenHat = handle
   return handle
 }
 
