@@ -35,7 +35,10 @@ export const HELP = {
   learn: 'Learn: map your controller\'s buttons and knobs.',
   lessons: 'Lessons: short exercises on your own pads. Scores timing against the click.',
   slice: 'Slice: pick an audio file, cut it into 16 pads. You can also drop a file on a pad (one pad) or the grid (slice).',
-  layer: 'Layer: record what you play into the loop.',
+  layer: 'Layer: record what you play into the loop; starts playback when stopped.',
+  play: 'Play or stop the loop (Space).',
+  erase: 'Erase: hold this and a pad to erase its notes as the playhead passes.',
+  quantize: 'Quantize loop notes using the current Snap grid, strength and Groove.',
   wipe: 'Wipe (hold): erase what the playhead passes for the pads you touch.',
   undo: 'Undo the last pass.',
   bank: v => `Bank ${BANKS[v.bank]}: 16 pads per bank, notes ${FIRST_NOTE + 16 * v.bank} to ${FIRST_NOTE + 16 * v.bank + 15}.`,
@@ -69,6 +72,8 @@ const MARK_TOKEN = { perfect: 'canvas-meter-ok', good: 'canvas-note', ok: 'canva
 const FLASH_MS = 140
 const VELOCITY_DEFAULT = 108
 
+export const padVelocity = (y, top, height) => height > 0 && Number.isFinite(y) ? Math.round(127 - 97 * Math.min(1, Math.max(0, (y - top) / height))) : VELOCITY_DEFAULT
+
 const gridKey = value => Object.entries(SNAP_GRIDS)
   .reduce((best, [k, v]) => (Math.abs(v - value) < Math.abs(SNAP_GRIDS[best] - value) ? k : best), '1/16')
 
@@ -84,6 +89,7 @@ export class PadsView {
     this.opts = opts
     this.layer = false
     this.wiping = false
+    this.erasing = false
     this.wipePads = new Set()
     this.active = false
     this.playing = false
@@ -135,6 +141,7 @@ export class PadsView {
   // ─── Public ─────────────────────────────────────────────────────────────
   layerOn() { return this.layer }
   isWiping() { return this.wiping }
+  isErasing() { return this.erasing }
   /** Pads touched while Wipe was held (null = none touched, meaning every pad). */
   wipePitches() { return this.wipePads.size ? this.wipePads : null }
   overlayActive() { return this.overlay }
@@ -211,9 +218,9 @@ export class PadsView {
     this.active = active
     this._loop()
     if (active) this.refreshKit()
-    else { this._setRepeat(false); this._setOverlay(false); this._showHelp(null); for (const id of [...this._down.keys()]) this.release(id) }
+    else { if (this.erasing) { this.erasing = false; this.el.erase.setAttribute('aria-pressed', 'false'); this.opts.onEraseChange?.(false) } this._setRepeat(false); this._setOverlay(false); this._showHelp(null); for (const id of [...this._down.keys()]) this.release(id) }
   }
-  setPlaying(playing) { this.playing = playing; this._loop(); this.drawStrip() }
+  setPlaying(playing) { this.playing = playing; this.el.play.textContent = playing ? 'STOP' : 'PLAY'; this.el.play.setAttribute('aria-pressed', String(playing)); this._loop(); this.drawStrip() }
 
   /** Lesson overlay: `{ targets, bars }` or null (clears ghosts, marks, bias, target). */
   setLesson(lesson) {
@@ -415,9 +422,11 @@ export class PadsView {
         <div class="pads-header">
           <span class="micro-label">LOOP</span>
           <output class="lcd pads-pos" aria-label="Loop position">bar 1/2</output>
+          <button type="button" class="btn pads-play" data-help="play" title="Play or stop (Space)" aria-pressed="false">PLAY</button>
           <button type="button" class="btn btn--danger pads-layer" data-help="layer" aria-pressed="false" aria-label="Layer (overdub)">● LAYER</button>
           <button type="button" class="btn pads-undo" data-help="undo" aria-label="Undo last pass">UNDO</button>
           <button type="button" class="btn btn--danger pads-wipe" data-help="wipe" aria-pressed="false" aria-label="Wipe (hold, then touch pads)">WIPE</button>
+          <button type="button" class="btn pads-erase" data-help="erase" title="Hold with a pad to erase its notes" aria-pressed="false">ERASE</button>
           <button type="button" class="btn btn--toggle pads-metro" aria-pressed="false" aria-label="Metronome">CLICK</button>
           <label class="pads-field"><span class="micro-label">COUNT-IN</span>
             <select class="pads-countin" aria-label="Count-in bars"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
@@ -444,6 +453,7 @@ export class PadsView {
                 <select class="pads-rate" data-help="rate" aria-label="Repeat rate">${RATE_KEYS.map(m => opt(m)).join('')}</select></label>
               <label class="pads-field"><span class="micro-label">SNAP</span>
                 <select class="pads-snap" aria-label="Snap grid">${grids}</select></label>
+              <button type="button" class="btn pads-quantize" data-help="quantize" title="Quantize loop using Snap and strength">QUANTIZE</button>
               <button type="button" class="btn pads-learn" data-help="learn" aria-label="Controller learn">LEARN</button>
               <button type="button" class="btn pads-slice" data-help="slice" aria-label="Slice a sample file to 16 pads">SLICE…</button>
               <input type="file" class="pads-file" accept="audio/*" hidden>
@@ -467,7 +477,7 @@ export class PadsView {
       </div>`
     const $ = sel => this.container.querySelector(sel)
     this.el = {
-      pos: $('.pads-pos'), layer: $('.pads-layer'), undo: $('.pads-undo'), wipe: $('.pads-wipe'),
+      pos: $('.pads-pos'), play: $('.pads-play'), erase: $('.pads-erase'), quantize: $('.pads-quantize'), layer: $('.pads-layer'), undo: $('.pads-undo'), wipe: $('.pads-wipe'),
       metro: $('.pads-metro'), countin: $('.pads-countin'), bars: $('.pads-bars'),
       snap: $('.pads-snap'), strip: $('.pads-strip'),
       repeat: $('.pads-repeat'), full: $('.pads-full'), overlay: $('.pads-overlay'), overlayMenu: $('.pads-overlay-menu'),
@@ -489,7 +499,8 @@ export class PadsView {
     this.padEls.forEach((pad, i) => {
       pad.addEventListener('pointerdown', e => {
         e.preventDefault()
-        this._press(i, VELOCITY_DEFAULT, `ptr${i}`, true)
+        const rect = pad.getBoundingClientRect()
+        this._press(i, padVelocity(e.clientY, rect.top, rect.height), `ptr${i}`, true)
       })
       for (const type of ['pointerup', 'pointercancel', 'pointerleave']) pad.addEventListener(type, () => this.release(`ptr${i}`))
       // Focused pad: Enter/Space plays it. stopPropagation keeps the global Space (transport) out.
@@ -501,6 +512,19 @@ export class PadsView {
       })
       pad.addEventListener('keyup', e => { if (e.key === 'Enter' || e.key === ' ') this.release(`ent${i}`) })
     })
+
+    el.play.addEventListener('click', () => this.opts.onPlay?.())
+    el.quantize.addEventListener('click', () => this.opts.onQuantize?.())
+    const erase = held => {
+      if (this.erasing === held) return
+      this.erasing = held
+      el.erase.setAttribute('aria-pressed', String(held))
+      this.opts.onEraseChange?.(held)
+    }
+    el.erase.addEventListener('pointerdown', e => { el.erase.setPointerCapture?.(e.pointerId); erase(true) })
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) el.erase.addEventListener(type, () => erase(false))
+    el.erase.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) erase(true) })
+    el.erase.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') erase(false) })
 
     el.layer.addEventListener('click', () => {
       this.layer = !this.layer

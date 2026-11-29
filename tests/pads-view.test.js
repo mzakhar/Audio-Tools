@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import ProjectStore, { SetPadsSettings } from '../src/renderer/js/store/ProjectStore.js'
-import { PadsView } from '../src/renderer/js/components/pads-view.js'
+import { PadsView, padVelocity } from '../src/renderer/js/components/pads-view.js'
 import { KITS } from '../src/renderer/js/pads/kit.js'
 
 // slotLabel ships with the engine slice (pads/kit.js); fall back to its contract until that merges.
@@ -553,4 +553,12 @@ describe('pads view', () => {
       expect(view._viewSig()).not.toBe(sig)
     })
   })
+})
+
+
+it('maps pad position to velocity, clamped at its edges', () => {
+  expect(padVelocity(10, 10, 100)).toBe(127)
+  expect(padVelocity(110, 10, 100)).toBe(30)
+  expect(padVelocity(60, 10, 100)).toBe(79)
+  expect(padVelocity(-10, 10, 100)).toBe(127)
 })

@@ -47,8 +47,9 @@ export const KITS = {
 export const sampleSlot = ({ sampleId, name, start, end }) => ({ voice: 'sample', sampleId, name, start, end })
 
 /** 16 slots for pads 0..15 (notes 36..51) from slicer regions given in sample indexes. */
-export function sliceSlots(regions, sampleRate, { sampleId, name }) {
-  return Object.fromEntries(regions.map((r, i) => [36 + i, sampleSlot({ sampleId, name: `${name} ${i + 1}`, start: r.start / sampleRate, end: r.end / sampleRate })]))
+export function sliceSlots(regions, sampleRate, { sampleId, name }, startNote = 36) {
+  const count = 16 - ((startNote - 36) % 16)
+  return Object.fromEntries(regions.slice(0, count).map((r, i) => [startNote + i, sampleSlot({ sampleId, name: `${name} ${i + 1}`, start: r.start / sampleRate, end: r.end / sampleRate })]))
 }
 
 /**

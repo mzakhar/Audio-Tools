@@ -125,3 +125,21 @@ describe('pads session', () => {
     expect(s.notes(trackId)).toEqual([])
   })
 })
+
+
+it('erase gesture and post-quantize each undo in one step', () => {
+  const s = make()
+  s.hit(trackId, { pitch: 36, velocity: 100, beat: 1.1 }, { ...opts, strength: 0 }, dims)
+  hit(s, 36, 2); hit(s, 38, 2)
+  s.commit(2, 4)
+  s.quantize(trackId, opts)
+  expect(loopClipOf(track()).notes[0].startBeat).toBe(1)
+  ProjectStore.undo()
+  expect(loopClipOf(track()).notes[0].startBeat).toBe(1.1)
+  s.erase(trackId, [36], { fromBeat: 1, toBeat: 1.5, loopBeats: 8 }, dims)
+  s.erase(trackId, [36], { fromBeat: 1.5, toBeat: 2.5, loopBeats: 8 }, dims)
+  s.commit(2, 4)
+  expect(loopClipOf(track()).notes.map(n => n.pitch)).toEqual([38])
+  ProjectStore.undo()
+  expect(loopClipOf(track()).notes).toHaveLength(3)
+})

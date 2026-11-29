@@ -177,3 +177,11 @@ describe('put dedupe', () => {
     expect(idb.data.get(key)).toBe(before)
   })
 })
+
+
+it('slices from the selected note to the end of its bank', () => {
+  const regions = Array.from({ length: 16 }, (_, i) => ({ start: i * 100, end: (i + 1) * 100 }))
+  const slots = sliceSlots(regions, 1000, { sampleId: 's', name: 'loop' }, 65)
+  expect(Object.keys(slots)).toEqual(['65', '66', '67'])
+  expect(slots[65]).toMatchObject({ start: 0, end: 0.1 })
+})

@@ -91,16 +91,16 @@ export function createSliceDialog({ root = document, onApply = () => {}, onSetBp
   bpmBtn.addEventListener('click', () => { if (st?.est) onSetBpm(st.est.bpm) })
   applyBtn.addEventListener('click', () => {
     if (!st) return
-    onApply({ regions: st.regions, sampleRate: st.sampleRate, name: st.name, bytes: st.bytes })
+    onApply({ regions: st.regions, sampleRate: st.sampleRate, name: st.name, bytes: st.bytes, startNote: st.startNote })
     closeDialog(SLICE_DIALOG_ID)
   })
   root.querySelector(`#${SLICE_DIALOG_ID}`).addEventListener('close', () => { clearTimeout(timer); st = null; onClose() })
 
   return {
-    open({ name, buffer, bytes }) {
+    open({ name, buffer, bytes, startNote }) {
       const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))
       const samples = mono(channels)
-      st = { name, buffer, bytes, samples, sampleRate: buffer.sampleRate, trimmed: trimEnd(samples), env: null, regions: [], peaks: null, peaksW: 0 }
+      st = { name, buffer, bytes, startNote, samples, sampleRate: buffer.sampleRate, trimmed: trimEnd(samples), env: null, regions: [], peaks: null, peaksW: 0 }
       st.env = onsetEnvelope(samples, st.sampleRate)
       active = -1
       msg.textContent = ''

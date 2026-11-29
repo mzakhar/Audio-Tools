@@ -441,3 +441,10 @@ material.
   device repeat off. Transpose and octave shift (SHIFT + Pad 13–16) move pad
   notes, so map pads from the records or by learn, never by fixed note.
 - Measured input-to-sound latency on Electron vs Chrome; record in phase 0.
+
+## Loop usability (workstream E)
+
+Pads PLAY/STOP uses the global transport; Layer starts it with the configured count-in.
+QUANTIZE applies the current Snap grid, strength and Groove to the loop in one undo step.
+Hold ERASE and a pad while playing to remove that pad's passing notes; releasing ERASE commits one undo step.
+Slices start at the selected pad in the current bank and stop at pad 16. On-screen pad velocity follows vertical hit position; Full still overrides it.

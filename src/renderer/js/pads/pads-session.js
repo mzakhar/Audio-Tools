@@ -1,7 +1,7 @@
 // Pads session shell: owns the current overdub pass and the loop clip it lands
 // in. The pass is pure data (loop-record.js); this file only decides when to
 // commit it to the store. One commit = one undo step, labelled PADS_PASS_LABEL.
-import { newPass, passIsEmpty, passAddHit, passWipe, applyPass } from './loop-record.js'
+import { newPass, passIsEmpty, passAddHit, passWipe, applyPass, eraseNotes, quantizeNotes } from './loop-record.js'
 import { AddClip, SetMidiClipNotes, TrimClip } from '../store/ProjectStore.js'
 
 export const PADS_PASS_LABEL = 'Pads pass'
@@ -72,6 +72,22 @@ export function createPadsSession({ getTrack, dispatchBatch, undo, getUndoLabel 
       for (const pitch of pitches?.size ? pitches : [null]) {
         pass = passWipe(pass, notes, { pitch, fromBeat, toBeat, loopBeats })
       }
+    },
+    erase(trackId, pitches, window, dims) {
+      claim(trackId, dims.loopBars, dims.beatsPerBar)
+      const notes = clipNotes(trackId)
+      for (const pitch of pitches) {
+        const kept = new Set(eraseNotes(notes, pitch, window).map(n => n.id))
+        const added = eraseNotes(pass.added, pitch, window)
+        pass = { added, wiped: [...new Set([...pass.wiped, ...notes.filter(n => !kept.has(n.id)).map(n => n.id)])] }
+      }
+    },
+    quantize(trackId, opts) {
+      const clip = loopClipOf(getTrack(trackId))
+      if (!clip?.notes?.length) return
+      const notes = quantizeNotes(clip.notes, opts)
+      if (notes.some((n, i) => n.startBeat !== clip.notes[i].startBeat))
+        dispatchBatch([SetMidiClipNotes(trackId, clip.id, notes)], 'Quantize pads')
     },
     /** Clip notes with the open pass applied — what the loop player plays (added notes keep `lap`). */
     notes(trackId) {

@@ -38,6 +38,19 @@ export function passAddHit(pass, { pitch, velocity, beat }, { loopBeats, grid, s
 const inWindow = (startBeat, from, len, loopBeats) =>
   loopPosition(startBeat - from, loopBeats) < len - 1e-9
 
+/** Keep notes outside a pitch and wrap-aware beat window. */
+export function eraseNotes(notes, pitch, { fromBeat, toBeat, loopBeats }) {
+  const len = Math.min(toBeat - fromBeat, loopBeats)
+  if (!(len > 0) || !(loopBeats > 0)) return notes
+  const from = loopPosition(fromBeat, loopBeats)
+  return notes.filter(n => n.pitch !== pitch || !inWindow(n.startBeat, from, len, loopBeats))
+}
+
+/** Quantize existing note starts using the same grid as recorded hits. */
+export function quantizeNotes(notes, { loopBeats, grid, strength, swing }) {
+  return notes.map(n => ({ ...n, startBeat: loopPosition(snap(n.startBeat, { grid, strength, swing }), loopBeats) }))
+}
+
 /** Wipe notes (pitch null = all) in [fromBeat, toBeat), wrap-aware; drops matching added hits too. */
 export function passWipe(pass, clipNotes, { pitch, fromBeat, toBeat, loopBeats }) {
   const len = Math.min(toBeat - fromBeat, loopBeats)

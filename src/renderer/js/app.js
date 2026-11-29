@@ -1198,7 +1198,7 @@ function padsNoteOn(trackId, detail, time, rawPitch = detail.pitch) {
     _loopPlayer.syncBpm()
     _lessons.hit({ pad: rawPitch - 36, beat: _loopPlayer.beatAt(time), velocity: detail.velocity, source: detail.source })
   }
-  if (!canRecordPadsHit(detail, trackId) || _padsView.isWiping()) return
+  if (!canRecordPadsHit(detail, trackId) || _padsView.isWiping() || _padsView.isErasing()) return
   _loopPlayer.syncBpm()
   const beat = _loopPlayer.beatAt(time)
   if (beat < 0) return   // count-in
@@ -1377,7 +1377,9 @@ async function onPadsDropFile(file, { pad = null, note = null, count = 1 } = {})
       audition: auditionRegion,
       onClose: stopAudition
     })
-    return _sliceDialog.open(got)
+    const selected = _padsView.selectedNote()
+    const startNote = Math.floor((selected - 36) / 16) === _padsView.bank ? selected : 36 + 16 * _padsView.bank
+    return _sliceDialog.open({ ...got, startNote })
   }
   let stored
   try { stored = await putUserSample({ name: file.name, type: file.type, bytes: got.bytes }) } catch { return showToast('Could not store sample') }
@@ -1386,12 +1388,12 @@ async function onPadsDropFile(file, { pad = null, note = null, count = 1 } = {})
   putSlots(kitId, { [note ?? 36 + pad]: slot }, 'Load sample')
 }
 
-async function applySlice({ regions, sampleRate, name, bytes }) {
+async function applySlice({ regions, sampleRate, name, bytes, startNote }) {
   const kitId = padsKitId() ?? (padsTrack() && padsKitId())
   if (!kitId) return
   let stored
   try { stored = await putUserSample({ name, type: 'audio/*', bytes }) } catch { return showToast('Could not store sample') }
-  putSlots(kitId, sliceSlots(regions, sampleRate, { sampleId: stored.id, name }), 'Slice sample')
+  putSlots(kitId, sliceSlots(regions, sampleRate, { sampleId: stored.id, name }, startNote), 'Slice sample')
 }
 
 /** Hold state of Repeat. Pressing it with pads already down repeats them. */
@@ -1522,12 +1524,16 @@ function initPadsView() {
     },
     playClick: (accent, time) => playClick(AudioEngine.getContext(), AudioEngine.getMasterInput(), accent, time),
     metronome: () => _hot.pads.metronome,
-    onWrap: k => { commitPadsPass(); _lessons?.wrap(k) },
+    onWrap: k => { if (!_padsView?.isErasing()) commitPadsPass(); _lessons?.wrap(k) },
     // Wipe-while-held erases whatever the playhead just passed.
     onTick: (fromBeat, toBeat) => {
       _lessons?.tick(toBeat)
       const padsId = padsTrackIdNow()
-      if (!_padsView?.isWiping() || !padsId) return
+      if (!padsId) return
+      if (_padsView?.isErasing() && _heldPads.size) {
+        _padsSession.erase(padsId, _heldPads.keys(), { fromBeat, toBeat, loopBeats: padsLoopBeats() }, padsDims())
+      }
+      if (!_padsView?.isWiping()) return
       _padsSession.wipe(padsId, { pitches: _padsView.wipePitches(), fromBeat, toBeat, loopBeats: padsLoopBeats() }, padsDims())
     }
   })
@@ -1539,7 +1545,14 @@ function initPadsView() {
     getBeat: () => (_loopPlayer.isPlaying() ? _loopPlayer.currentBeat() : null),
     canUndo: () => _padsSession.canUndo(),
     onUndo: () => { _padsSession.undo(); _padsView.drawStrip() },
-    onLayerChange: on => { if (!on) commitPadsPass() },
+    onLayerChange: on => { if (!on) commitPadsPass(); else if (!_loopPlayer.isPlaying()) transportPlay() },
+    onPlay: () => isTransportPlaying() ? transportStop() : transportPlay(),
+    onEraseChange: () => commitPadsPass(),
+    onQuantize: () => {
+      commitPadsPass()
+      const { snapGrid: grid, snapStrength: strength, groove: swing } = _hot.pads
+      _padsSession.quantize(padsTrackIdNow(), { loopBeats: padsLoopBeats(), grid, strength, swing })
+    },
     onKnob: padsKnob,
     onDropFile: onPadsDropFile,
     onAssign: assignPad,
