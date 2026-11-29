@@ -202,7 +202,7 @@ const TimelinePlayer = {
         const lead = playNote.lead ? Math.max(playNote.lead(), fm1Lookahead) : 0
 
         track.clips.forEach(clip => {
-          if (clip.type !== 'midi') return
+          if (clip.type !== 'midi' || clip.loop) return
           const notes = clip.notes || []
           notes.forEach(note => {
             const noteBeat = clip.startBeat + note.startBeat
@@ -342,7 +342,7 @@ const TimelinePlayer = {
       if (track.type === 'midi') {
         const playNote = instrumentFor(track, { palettes, ctx: offline, output: offline.destination, rackHandles, kits, packFor, sampleStoreFor, userSampleStoreFor, packInstruments })
         for (const clip of track.clips) for (const note of clip.notes || []) {
-          if (clip.type !== 'midi') continue
+          if (clip.type !== 'midi' || clip.loop) continue
           const at = startTime + beatsToSeconds(clip.startBeat + note.startBeat, bpm)
           playNote?.(note, at, at + beatsToSeconds(note.duration, bpm))
         }

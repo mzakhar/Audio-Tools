@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import ProjectStore, { AddTrack, SetTrackInstrument, AddClip } from '../src/renderer/js/store/ProjectStore.js'
+import ProjectStore, { AddTrack, SetTrackInstrument, AddClip, SetActivePattern } from '../src/renderer/js/store/ProjectStore.js'
 import { SequencerView } from '../src/renderer/js/components/sequencer-view.js'
 import { kitFor } from '../src/renderer/js/pads/kit.js'
 
@@ -39,6 +39,25 @@ describe('SequencerView', () => {
     expect(view.container.querySelectorAll('.seq-row')).toHaveLength(16)
     expect(view.container.querySelector('.seq-label').textContent).toBe('BD')
     expect(view.container.querySelectorAll('.seq-row:first-child .seq-cell')).toHaveLength(16)
+  })
+
+  it('exposes shared pattern selection in the sequencer header', () => {
+    for (const id of ['a', 'b']) ProjectStore.dispatch(AddClip('t1', { id, type: 'midi', loop: true, name: id, startBeat: 0, duration: 4, notes: [] }))
+    const selected = []
+    view.deps.selectPattern = (...args) => selected.push(args)
+    const picker = view.container.querySelector('.seq-header .pattern-controls select')
+    picker.value = 'b'; picker.dispatchEvent(new Event('change'))
+    expect(selected).toEqual([['t1', 'b']])
+    expect(view.container.querySelector('.seq-header [data-action="duplicate"]')).not.toBeNull()
+  })
+
+  it('edits only the selected pattern', () => {
+    for (const id of ['a', 'b']) ProjectStore.dispatch(AddClip('t1', { id, type: 'midi', loop: true, name: id, startBeat: 0, duration: 4, notes: [] }))
+    ProjectStore.dispatch(SetActivePattern('t1', 'b'))
+    cell(36, 0).click()
+    const clips = ProjectStore.getState().tracks[0].clips
+    expect(clips[0].notes).toEqual([])
+    expect(clips[1].notes).toHaveLength(1)
   })
 
   it('creates a loop clip on the first click, then toggles; each click is one undo step', () => {

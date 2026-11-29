@@ -115,4 +115,52 @@ describe('loop player', () => {
     r.advance(1)
     expect(r.player.currentBeat()).toBeCloseTo(before + 1, 6)
   })
+
+  it('queues a switch until the audible wrap and resets phase for the new length', () => {
+    const ctx = { currentTime: 0 }, hits = []
+    let timer, length = 4, notes = [{ pitch: 36, startBeat: 0 }], switched = 0
+    const player = createLoopPlayer({ getContext: () => ctx, bpm: () => 120, beatsPerBar: () => 4,
+      loopBeats: () => length, notes: () => notes, playHit: (pitch, velocity, time) => hits.push({ pitch, time }),
+      playClick: () => {}, metronome: () => false, setTimer: fn => { timer = fn; return 1 }, clearTimer: () => {} })
+    player.start()
+    ctx.currentTime = 1; timer()
+    player.queueSwitch(() => { switched++; length = 2; notes = [{ pitch: 38, startBeat: 0 }] })
+    ctx.currentTime = 2.04; timer()
+    expect(switched).toBe(0)
+    ctx.currentTime = 2.06; timer()
+    expect(switched).toBe(1)
+    expect(hits.at(-1)).toMatchObject({ pitch: 38 })
+    expect(hits.at(-1).time).toBeCloseTo(2.05)
+    ctx.currentTime = 3.06; timer()
+    expect(hits.at(-1).pitch).toBe(38)
+    expect(hits.at(-1).time).toBeCloseTo(3.05)
+  })
+
+  it('schedules the queued pattern ahead of the wrap without changing selection early', () => {
+    const ctx = { currentTime: 0 }, hits = []
+    let timer, selected = false
+    const player = createLoopPlayer({ getContext: () => ctx, bpm: () => 120, beatsPerBar: () => 4,
+      loopBeats: () => selected ? 2 : 4, notes: () => [{ pitch: selected ? 38 : 36, startBeat: 0 }],
+      playHit: (pitch, velocity, time) => hits.push({ pitch, time }), playClick: () => {}, metronome: () => false,
+      setTimer: fn => { timer = fn; return 1 }, clearTimer: () => {} })
+    player.start()
+    ctx.currentTime = 1; timer()
+    player.queueSwitch(() => { selected = true }, () => ({ loopBeats: 2, notes: [{ pitch: 38, startBeat: 0 }] }))
+    ctx.currentTime = 2; timer()
+    expect(selected).toBe(false)
+    expect(hits.at(-1)).toMatchObject({ pitch: 38 })
+    expect(hits.at(-1).time).toBeCloseTo(2.05)
+    ctx.currentTime = 2.06; timer()
+    expect(selected).toBe(true)
+    expect(hits.filter(h => h.pitch === 38)).toHaveLength(1)
+  })
+
+  it('applies a queued choice on stop, or discards it when requested', () => {
+    const r = rig()
+    let value = 0
+    r.player.start(); r.player.queueSwitch(() => { value = 1 }); r.player.stop()
+    expect(value).toBe(1)
+    r.player.start(); r.player.queueSwitch(() => { value = 2 }); r.player.stop({ discardSwitch: true })
+    expect(value).toBe(1)
+  })
 })

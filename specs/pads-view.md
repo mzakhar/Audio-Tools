@@ -448,3 +448,15 @@ Pads PLAY/STOP uses the global transport; Layer starts it with the configured co
 QUANTIZE applies the current Snap grid, strength and Groove to the loop in one undo step.
 Hold ERASE and a pad while playing to remove that pad's passing notes; releasing ERASE commits one undo step.
 Slices start at the selected pad in the current bank and stop at pad 16. On-screen pad velocity follows vertical hit position; Full still overrides it.
+
+## Patterns and song (workstream F2)
+
+Looping MIDI clips are patterns. An optional track `activePatternId` selects one;
+missing or stale selections fall back to the first pattern. Pads and Sequencer
+share the Pattern selector and action menu: New creates an empty pattern of the
+same length, Duplicate copies its notes, and To Arrange appends a bar-aligned
+non-loop copy after the track's song clips. A selection during playback takes
+effect at the next loop wrap; the open Pads pass commits to the outgoing pattern.
+Arrange hides pattern clips, and live timeline playback and offline bounce skip
+them. Scheduled audio within the existing 100 ms lookahead cannot be recalled,
+so a selection made very close to the wrap can leave an outgoing hit audible.

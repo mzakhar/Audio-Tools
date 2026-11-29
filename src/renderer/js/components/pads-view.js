@@ -6,6 +6,7 @@ import { REPEAT_RATES } from '../pads/repeat.js'
 import { ghostRects, markRects, biasPos, biasText } from '../pads/lesson-strip.js'
 import { KNOB_ROLES, knobLabel } from '../pads/knob-roles.js'
 import { slotLabel, VOICES } from '../pads/kit.js'
+import { createPatternControls } from './pattern-controls.js'
 
 const FIRST_NOTE = 36
 const BANKS = ['A', 'B', 'C', 'D']
@@ -421,6 +422,7 @@ export class PadsView {
       <div class="pads-shell panel">
         <div class="pads-header">
           <span class="micro-label">LOOP</span>
+          <span class="pattern-controls"></span>
           <output class="lcd pads-pos" aria-label="Loop position">bar 1/2</output>
           <button type="button" class="btn pads-play" data-help="play" title="Play or stop (Space)" aria-pressed="false">PLAY</button>
           <button type="button" class="btn btn--danger pads-layer" data-help="layer" aria-pressed="false" aria-label="Layer (overdub)">● LAYER</button>
@@ -487,6 +489,13 @@ export class PadsView {
       slotSample: $('.pads-slot-sample'), clear: $('.pads-clear'), copy: $('.pads-copy'), swap: $('.pads-swap'),
     }
     this.padEls = new Map([...this.container.querySelectorAll('.pads-pad')].map(el => [Number(el.dataset.pad), el]))
+    this.patternControls = createPatternControls($('.pattern-controls'), {
+      getTrack: () => this.opts.getPatternTrack?.() ?? null,
+      beatsPerBar: () => this._beatsPerBar,
+      defaultBeats: () => this._pads.loopBars * this._beatsPerBar,
+      select: (trackId, clipId) => this.opts.selectPattern?.(trackId, clipId),
+      beforeEdit: () => this.opts.commitPattern?.()
+    })
     this._bind()
     this.refreshKit()
     this.sync()
@@ -547,7 +556,11 @@ export class PadsView {
 
     el.metro.addEventListener('click', () => set({ metronome: !this._pads.metronome }))
     el.countin.addEventListener('change', () => set({ countInBars: Number(el.countin.value) }))
-    el.bars.addEventListener('change', () => set({ loopBars: Number(el.bars.value) }))
+    el.bars.addEventListener('change', () => {
+      const bars = Number(el.bars.value)
+      if (this.opts.setPatternBars) this.opts.setPatternBars(bars)
+      else set({ loopBars: bars })
+    })
     el.snap.addEventListener('change', () => set({ snapGrid: SNAP_GRIDS[el.snap.value] }))
 
     // Hold buttons: pointer + Enter/Space, like Wipe.
@@ -655,6 +668,7 @@ export class PadsView {
     const p = this._pads
     const { el } = this
     if (!el) return
+    this.patternControls?.refresh()
     el.metro.setAttribute('aria-pressed', String(!!p.metronome))
     el.countin.value = String(p.countInBars)
     el.bars.value = String(p.loopBars)

@@ -81,6 +81,20 @@ beforeEach(() => {
 })
 
 describe('TimelinePlayer.play', () => {
+  it('ignores pattern clips in Arrange playback', () => {
+    vi.useFakeTimers()
+    const createVoice = vi.fn(() => ({ stop: vi.fn() }))
+    const note = { pitch: 60, startBeat: 0, duration: 1 }
+    const tracks = [{ type: 'midi', instrument: { type: 'palette', paletteKey: 'classic' }, clips: [
+      { type: 'midi', loop: true, startBeat: 0, notes: [note] },
+      { type: 'midi', startBeat: 0, notes: [note] }
+    ] }]
+    TimelinePlayer.play({ bpm: 120, tracks, palettes: { classic: { createVoice } } })
+    vi.runAllTimers()
+    expect(createVoice).toHaveBeenCalledTimes(1)
+    TimelinePlayer.stop()
+    vi.useRealTimers()
+  })
   it('does not throw with empty tracks', () => {
     expect(() => TimelinePlayer.play({ beat: 0, bpm: 120, tracks: [], audioStore: makeAudioStore(), mixerEngine: makeMixerEngine() })).not.toThrow()
   })
@@ -149,6 +163,16 @@ describe('TimelinePlayer.getCurrentBeat', () => {
 })
 
 describe('TimelinePlayer.bounce', () => {
+  it('ignores pattern clips in offline bounce', async () => {
+    const createVoice = vi.fn(() => ({ stop: vi.fn() }))
+    const note = { pitch: 60, startBeat: 0, duration: 1 }
+    const tracks = [{ type: 'midi', instrument: { type: 'palette', paletteKey: 'classic' }, clips: [
+      { type: 'midi', loop: true, startBeat: 0, notes: [note] },
+      { type: 'midi', startBeat: 0, notes: [note] }
+    ] }]
+    await TimelinePlayer.bounce({ bpm: 120, durationBeats: 4, tracks, palettes: { classic: { createVoice } } })
+    expect(createVoice).toHaveBeenCalledTimes(1)
+  })
   it('returns an ArrayBuffer', async () => {
     const result = await TimelinePlayer.bounce({
       bpm: 120,

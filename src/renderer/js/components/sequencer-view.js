@@ -3,6 +3,7 @@
 // edits go through store commands (one undo step each), playback is the app's
 // loop player — this file only draws and turns clicks into commands.
 import ProjectStore, { AddClip, AddMidiNote, RemoveMidiNote, SetMidiClipNotes, TrimClip, SetPadsSettings } from '../store/ProjectStore.js'
+import { createPatternControls } from './pattern-controls.js'
 import {
   RESOLUTIONS, LENGTH_BARS, KIT_BANKS, stepBeatsOf, stepCount, gridClipOf, kitRows, pitchRows,
   activeCells, toggleStep, playheadStep, pitchName
@@ -103,6 +104,7 @@ export class SequencerView {
         <div class="seq-header">
           <label class="seq-field"><span class="micro-label">TRACK</span>
             <select class="seq-track" aria-label="Track"></select></label>
+          <span class="pattern-controls"></span>
           <div class="seq-banks" role="group" aria-label="Pad bank">${KIT_BANKS.map((b, i) =>
             `<button type="button" class="btn seq-bank" data-bank="${i}" aria-pressed="false" aria-label="Bank ${b}">${b}</button>`).join('')}</div>
           <div class="seq-octave" role="group" aria-label="Octave">
@@ -130,6 +132,11 @@ export class SequencerView {
       clear: q('.seq-clear'), empty: q('.seq-empty'), grid: q('.seq-grid'), wrap: q('.seq-grid-wrap')
     }
     this.el.res.value = this.resolution
+    this.patternControls = createPatternControls(q('.pattern-controls'), {
+      getTrack: () => this.deps.getTrack(), beatsPerBar: () => this.deps.beatsPerBar(),
+      defaultBeats: () => this.deps.defaultBars() * this.deps.beatsPerBar(),
+      select: (trackId, clipId) => this.deps.selectPattern?.(trackId, clipId)
+    })
     this.el.track.addEventListener('change', () => { this.deps.selectTrack(this.el.track.value); this.refresh() })
     this.el.banks.forEach(btn => btn.addEventListener('click', () => { this.bank = Number(btn.dataset.bank); this.refresh() }))
     this.container.querySelectorAll('.seq-oct').forEach(btn => btn.addEventListener('click', () => {
@@ -150,6 +157,7 @@ export class SequencerView {
   refresh() {
     if (!this.active || !this.el) return
     const m = this._model()
+    this.patternControls?.refresh()
     const tracks = this.deps.getTracks()
     const sig = JSON.stringify([m.track?.id, m.clip?.notes, m.clipBeats, m.clip?.loop, this.deps.beatsPerBar(), m.stepBeats, m.rows, tracks.map(t => [t.id, t.name])])
     if (sig === this._sig) return
