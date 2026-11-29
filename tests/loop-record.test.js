@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  loopPosition, newPass, passIsEmpty, passAddHit, passWipe, applyPass, notesInWindow, clicksInWindow,
+  eraseNotes, quantizeNotes, loopPosition, newPass, passIsEmpty, passAddHit, passWipe, applyPass, notesInWindow, clicksInWindow,
 } from '../src/renderer/js/pads/loop-record.js'
 
 const L = 8
@@ -131,5 +131,20 @@ describe('clicksInWindow', () => {
   })
   it('empty window', () => {
     expect(clicksInWindow(0.2, 0.8, 4)).toEqual([])
+  })
+})
+
+
+describe('post recording edits', () => {
+  it('erases only the pitch in a wrapping window, including a full lap', () => {
+    const notes = [n('a', 36, 7.9), n('b', 36, 0.1), n('c', 38, 0.1), n('d', 36, 2)]
+    expect(eraseNotes(notes, 36, { fromBeat: 7.8, toBeat: 8.2, loopBeats: 8 }).map(x => x.id)).toEqual(['c', 'd'])
+    expect(eraseNotes(notes, 36, { fromBeat: 0, toBeat: 9, loopBeats: 8 }).map(x => x.id)).toEqual(['c'])
+  })
+  it('quantizes with strength and wraps the loop end without changing the input', () => {
+    const notes = [n('a', 36, 0.3), n('b', 38, 7.98)]
+    expect(quantizeNotes(notes, { loopBeats: 8, grid: 0.25, strength: 0.5, swing: 0.5 }).map(x => x.startBeat)).toEqual([0.275, 7.99])
+    expect(quantizeNotes(notes, { loopBeats: 8, grid: 0.25, strength: 1, swing: 0.5 })[1].startBeat).toBe(0)
+    expect(notes[0].startBeat).toBe(0.3)
   })
 })
