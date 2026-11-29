@@ -72,15 +72,18 @@ Priority: **P0** = without it the view is not usable as an MPC; **P1** = expecte
 
 ### Sequencing
 
+F2 implemented on this branch: pattern clips are selected per track and copied into
+Arrange as song clips. Live pattern switches queue to the loop boundary.
+
 | Capability | Standard? | Here | Gap | Pri |
 |---|---|---|---|---|
-| Live loop record with overdub | yes | yes, but only when transport is playing and the view has no play button | play/stop in the view, or LAYER starts transport | P0 |
-| Erase while held | yes | wipe only (whole pass) | hold Erase + pad removes that pad's hits | P1 |
-| Quantize after recording, with strength | yes | input quantize only | post-quantize on the Pads loop clip (the piano roll already has a snap grid) | P1 |
-| Per-pad step grid | yes (MPC Step Seq, Maschine) | the 16-step Sequencer exists but has no link to pads | show the selected pad's row as 16 steps over the Pads loop clip | P1 |
-| Multiple patterns, choose length | yes | one clip per kit track, starting at beat 0 | patterns as clips; new pattern = new clip at the playhead | P1 |
-| Song mode / arranging patterns | yes | Arrange exists, but pads only write one loop at beat 0 | follows once patterns are clips | P2 |
-| One pattern store | yes | three unconnected stores: Sequencer tracks, 909 `state.patterns`, arrange clips | long-term: converge on arrange clips | P2 |
+| Live loop record with overdub | yes | Pads Play and Layer record into the active pattern | done | P0 |
+| Erase while held | yes | hold Erase and a pad | done | P1 |
+| Quantize after recording, with strength | yes | Quantize applies Snap and strength | done | P1 |
+| Per-pad step grid | yes (MPC Step Seq, Maschine) | Sequencer edits the active pattern, with kit rows | done | P1 |
+| Multiple patterns, choose length | yes | select, create and duplicate looping MIDI clips per track; switch at wrap | done | P1 |
+| Song mode / arranging patterns | yes | To Arrange appends a bar-aligned non-loop copy to the track | done | P2 |
+| One pattern store | yes | Pads and Sequencer share MIDI clips; Arrange plays song copies | done | P2 |
 | Global swing, metronome, count-in | yes | metronome and swing live in `state.pads`; count-in is a menu toggle | move to transport state | P1 |
 
 ### Mixing and integration
@@ -137,4 +140,4 @@ Workstreams. Each runs in its own worktree/branch, parallel where files allow:
 | C | `mzakhar/sample-persist` | embed referenced user samples in saved projects, restore on open, warn on missing | — | shipped #67 |
 | D | `mzakhar/generic-sequencer` | remove the 909 view + synth-page Sequencer; new Sequencer tab over arrange clips; schema v8 migration of 909 patterns | — | shipped #70 |
 | E | `mzakhar/pads-loop` | play/stop in the Pads view, post-quantize, erase-while-held, slice to selected pad/bank, velocity from hit position | A | this branch |
-| F | later | kit management (new/rename, pan, one-shot/gate, choke groups, pads-as-keyboard); pad patterns as clips through D's Sequencer | A, D | not started |
+| F | this branch (F2) | kit management (new/rename, pan, one-shot/gate, choke groups, pads-as-keyboard); pad patterns as clips through D's Sequencer | A, D | F2 implemented; remaining kit management pending |

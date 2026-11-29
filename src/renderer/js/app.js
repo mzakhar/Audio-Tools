@@ -7,7 +7,7 @@ import AudioEngine from './audio-engine.js'
 import Palettes, { paletteDefaults } from './palettes.js'
 import Keyboard from './keyboard.js'
 import Recorder from './recorder.js'
-import ProjectStore, { AddTrack, AddClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, SetTrackFlashAssets } from './store/ProjectStore.js'
+import ProjectStore, { AddTrack, AddClip, TrimClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, SetTrackFlashAssets, SetActivePattern } from './store/ProjectStore.js'
 import RackEngine from './rack/rack-engine.js'
 import { routeChannel, routeMidiEvent } from './midi/midi-routing.js'
 import { holdReducer, dropDeviceHold } from './midi/midi-hold.js'
@@ -45,6 +45,7 @@ import { shapeHit } from './pads/hit-shape.js'
 import { PianoRoll } from './components/piano-roll.js'
 import { SequencerView } from './components/sequencer-view.js'
 import { gridClipOf, playableNotes } from './sequencer/step-grid.js'
+import { activePattern } from './sequencer/patterns.js'
 import { PadsView, PAD_KEY_ROWS } from './components/pads-view.js'
 import { RackView } from './components/rack-view.js'
 import { InstrumentBrowser } from './components/instrument-browser.js'
@@ -668,6 +669,21 @@ function sequencerPlayNote(note, velocity, time, duration) {
 
 const seqClip = () => gridClipOf(_hot.byId.get(_hot.armedId))
 
+function selectPattern(trackId, clipId, player, pads = false) {
+  player?.queueSwitch(() => {
+    const track = ProjectStore.getState().tracks.find(t => t.id === trackId)
+    const clip = track?.clips?.find(c => c.id === clipId && c.type === 'midi' && c.loop)
+    if (!clip || track.activePatternId === clipId) return
+    if (pads) commitPadsPass()
+    const commands = [SetActivePattern(trackId, clipId)]
+    if (pads || trackId === padsTrackIdNow()) commands.push(SetPadsSettings({ loopBars: clip.duration / _hot.beatsPerBar }))
+    ProjectStore.dispatchBatch(commands, 'Select pattern')
+  }, () => {
+    const clip = ProjectStore.getState().tracks.find(t => t.id === trackId)?.clips?.find(c => c.id === clipId && c.type === 'midi' && c.loop)
+    return clip ? { loopBeats: clip.duration, notes: playableNotes(clip.notes, clip.duration) } : null
+  })
+}
+
 function startSeqLoop() {
   if (!_seqLoop || _seqLoop.isPlaying()) return
   _seqLoop.start()
@@ -698,6 +714,7 @@ function initSequencerView() {
     getTrack: () => _hot.byId.get(_hot.armedId) ?? null,
     getTracks: () => _hot.midiTracks,
     selectTrack: id => { _midiTargetTrackId = id; refreshHot(); syncInstrumentUi() },
+    selectPattern: (trackId, clipId) => selectPattern(trackId, clipId, _seqLoop),
     getKit: track => kitFor(track?.instrument?.kitId ?? DEFAULT_KIT_ID, _hot.kits),
     getBeat: () => (_seqLoop.isPlaying() ? _seqLoop.currentBeat() : null),
     beatsPerBar: () => _hot.beatsPerBar,
@@ -1156,9 +1173,9 @@ function prewarmPads() {
   Promise.resolve(entry?.inst.prewarm?.()).catch(() => {})
 }
 
-const padsLoopBeats = () => _hot.pads.loopBars * _hot.beatsPerBar
-const padsDims = () => ({ loopBars: _hot.pads.loopBars, beatsPerBar: _hot.beatsPerBar })
-const commitPadsPass = () => _padsSession?.commit(_hot.pads.loopBars, _hot.beatsPerBar)
+const padsLoopBeats = () => activePattern(_hot.byId.get(padsTrackIdNow()))?.duration ?? _hot.pads.loopBars * _hot.beatsPerBar
+const padsDims = () => ({ loopBars: padsLoopBeats() / _hot.beatsPerBar, beatsPerBar: _hot.beatsPerBar })
+const commitPadsPass = () => _padsSession?.commit(padsLoopBeats() / _hot.beatsPerBar, _hot.beatsPerBar)
 
 /** The matching release of a view pad (pointer up, key up): a note-off like a hardware pad's, so Repeat lets go. */
 const _padsPressTargets = new Map()
@@ -1215,14 +1232,14 @@ function startPadsLoop() {
 }
 
 function stopPadsLoop() {
-  _loopPlayer?.stop()
   commitPadsPass()
+  _loopPlayer?.stop()
   _padsView?.setPlaying(false)
 }
 
 /** A project was replaced (new/open): the pass and the running loop belong to the old one. */
 function resetPadsForNewProject() {
-  _loopPlayer?.stop()
+  _loopPlayer?.stop({ discardSwitch: true })
   _padsSession?.discard()
   _padsView?.setPlaying(false)
 }
@@ -1515,7 +1532,7 @@ function initPadsView() {
     bpm: () => _hot.bpm,
     beatsPerBar: () => _hot.beatsPerBar,
     loopBeats: padsLoopBeats,
-    notes: () => _padsSession.notes(padsTrackIdNow()),
+    notes: () => playableNotes(_padsSession.notes(padsTrackIdNow()), padsLoopBeats()),
     playHit: (pitch, velocity, time) => {
       if (_hot.pads.muted?.includes(pitch)) return   // muted pads stay in the loop, silent
       const track = _hot.byId.get(padsTrackIdNow())
@@ -1541,6 +1558,16 @@ function initPadsView() {
     triggerPad: padsTrigger,
     releasePad: padsRelease,
     getKit: () => kitFor(padsKitId() ?? DEFAULT_KIT_ID, _hot.kits),
+    getPatternTrack: () => _hot.byId.get(padsTrackIdNow()),
+    selectPattern: (trackId, clipId) => selectPattern(trackId, clipId, _loopPlayer, true),
+    commitPattern: commitPadsPass,
+    setPatternBars: bars => {
+      commitPadsPass()
+      const track = _hot.byId.get(padsTrackIdNow()), clip = activePattern(track)
+      const commands = [SetPadsSettings({ loopBars: bars })]
+      if (clip) commands.push(TrimClip(track.id, clip.id, clip.offset ?? 0, bars * _hot.beatsPerBar))
+      ProjectStore.dispatchBatch(commands, 'Pattern length')
+    },
     getNotes: () => _padsSession.notes(padsTrackIdNow()),
     getBeat: () => (_loopPlayer.isPlaying() ? _loopPlayer.currentBeat() : null),
     canUndo: () => _padsSession.canUndo(),
@@ -2319,7 +2346,7 @@ function initProjectCommands() {
     // Determine project length from rightmost clip end
     let durationBeats = 16
     state.tracks.forEach(t => t.clips.forEach(c => {
-      durationBeats = Math.max(durationBeats, c.startBeat + c.duration)
+      if (!(c.type === 'midi' && c.loop)) durationBeats = Math.max(durationBeats, c.startBeat + c.duration)
     }))
     try {
       const wav = await TimelinePlayer.bounce({
@@ -2977,6 +3004,7 @@ function boot() {
     const prevPads = _hot.pads
     refreshHot(state)
     _seqView?.refresh()   // after refreshHot: the view reads the _hot snapshot
+    _padsView?.patternControls?.refresh()
     _fm1.dialog?.refresh()   // track gone or no longer FM-1 -> close; new device -> re-bind
     if (_fm1Rec?.dialog?.isOpen()) _fm1Rec.dialog.refresh()   // FM-1 tracks added/renamed/removed
     if (_lessons?.active() && prevPads !== _hot.pads) _lessons.padsChanged(prevPads, _hot.pads, _loopPlayer?.isPlaying() ? _loopPlayer.currentBeat() : -1)

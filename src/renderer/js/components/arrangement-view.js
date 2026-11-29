@@ -391,6 +391,7 @@ export class ArrangementView {
       // Draw clips
       const clips = track.clips || []
       for (const clip of clips) {
+        if (clip.type === 'midi' && clip.loop) continue
         if (clip.type === 'audio') {
           this._drawClip(ctx, clip, trackY, state, i)
         } else if (clip.type === 'midi') {
@@ -717,6 +718,7 @@ export class ArrangementView {
     let maxBeat = 64
     for (const track of state.tracks || []) {
       for (const clip of track.clips || []) {
+        if (clip.type === 'midi' && clip.loop) continue
         maxBeat = Math.max(maxBeat, clip.startBeat + (clip.duration || 0))
       }
     }
@@ -813,6 +815,7 @@ export class ArrangementView {
 
       // Check if clicking on a clip
       for (const clip of track.clips || []) {
+        if (clip.type === 'midi' && clip.loop) continue
         const hit = hitTestClip(clip, mx, trackY, this._ppb, this._scrollLeft, TRACK_HEADER_W, TRACK_H)
         if (hit) {
           const items = [
@@ -906,7 +909,7 @@ export class ArrangementView {
       if (my < trackY || my > trackY + TRACK_H) continue
 
       for (const clip of track.clips || []) {
-        if (clip.type === 'midi') {
+        if (clip.type === 'midi' && !clip.loop) {
           const clipX = beatsToPx(clip.startBeat, this._ppb) - this._scrollLeft + TRACK_HEADER_W
           const clipW = beatsToPx(clip.duration || 4, this._ppb)
           if (mx >= clipX && mx <= clipX + clipW) {

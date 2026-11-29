@@ -3,10 +3,11 @@
 // commit it to the store. One commit = one undo step, labelled PADS_PASS_LABEL.
 import { newPass, passIsEmpty, passAddHit, passWipe, applyPass, eraseNotes, quantizeNotes } from './loop-record.js'
 import { AddClip, SetMidiClipNotes, TrimClip } from '../store/ProjectStore.js'
+import { activePattern } from '../sequencer/patterns.js'
 
 export const PADS_PASS_LABEL = 'Pads pass'
 
-export const loopClipOf = track => track?.clips?.find(c => c.type === 'midi' && c.loop) ?? null
+export const loopClipOf = activePattern
 
 /** Should this hit be recorded into the open pass? One predicate, every condition. */
 /** padsId: the pads kit track (pads/pads-track.js), not the armed track — a synth can stay armed meanwhile. */

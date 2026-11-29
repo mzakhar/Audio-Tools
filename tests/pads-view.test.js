@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import ProjectStore, { SetPadsSettings } from '../src/renderer/js/store/ProjectStore.js'
+import ProjectStore, { SetPadsSettings, AddTrack, AddClip, SetTrackInstrument, SetActivePattern, TrimClip } from '../src/renderer/js/store/ProjectStore.js'
 import { PadsView, padVelocity } from '../src/renderer/js/components/pads-view.js'
 import { KITS } from '../src/renderer/js/pads/kit.js'
 
@@ -23,6 +23,31 @@ beforeEach(() => { ProjectStore.reset(); vi.useFakeTimers() })
 afterEach(() => { view?.destroy(); root?.remove(); vi.useRealTimers() })
 
 describe('pads view', () => {
+  it('shows the active kit pattern length after selection, edits and undo', () => {
+    ProjectStore.dispatch(AddTrack('midi', 'Pads', { trackId: 'pads', channelId: 'c' }))
+    ProjectStore.dispatch(SetTrackInstrument('pads', { type: 'kit', kitId: 'default-909' }))
+    ProjectStore.dispatch(AddClip('pads', { id: 'a', type: 'midi', loop: true, duration: 4, notes: [] }))
+    ProjectStore.dispatch(AddClip('pads', { id: 'b', type: 'midi', loop: true, duration: 16, notes: [] }))
+    mount()
+    expect(root.querySelector('.pads-bars').value).toBe('1')
+    ProjectStore.dispatch(SetActivePattern('pads', 'b'))
+    expect(root.querySelector('.pads-bars').value).toBe('4')
+    ProjectStore.dispatch(TrimClip('pads', 'b', 0, 8))
+    expect(root.querySelector('.pads-bars').value).toBe('2')
+    ProjectStore.undo()
+    expect(root.querySelector('.pads-bars').value).toBe('4')
+  })
+  it('exposes shared pattern selection and actions in the loop strip', () => {
+    ProjectStore.dispatch(AddTrack('midi', 'Pads', { trackId: 'pads', channelId: 'c' }))
+    for (const id of ['a', 'b']) ProjectStore.dispatch(AddClip('pads', { id, type: 'midi', loop: true, name: id, startBeat: 0, duration: 8, notes: [] }))
+    const selectPattern = vi.fn()
+    mount({ getPatternTrack: () => ProjectStore.getState().tracks[0], selectPattern })
+    const picker = root.querySelector('.pads-header .pattern-controls select')
+    picker.value = 'b'; picker.dispatchEvent(new Event('change'))
+    expect(selectPattern).toHaveBeenCalledWith('pads', 'b')
+    expect(picker.title).toContain('Queued')
+    expect(root.querySelector('.pads-header [data-action="arrange"]')).not.toBeNull()
+  })
   it('renders 16 pad twins, pad 1 bottom-left and 13-16 on top, labelled from the kit', () => {
     mount()
     const order = [...root.querySelectorAll('.pads-pad')].map(el => Number(el.dataset.pad) + 1)

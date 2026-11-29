@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import ProjectStore, { AddTrack } from '../src/renderer/js/store/ProjectStore.js'
+import ProjectStore, { AddTrack, AddClip, SetActivePattern } from '../src/renderer/js/store/ProjectStore.js'
 import { createPadsSession, loopClipOf, canRecordHit, PADS_PASS_LABEL } from '../src/renderer/js/pads/pads-session.js'
 
 let seq
@@ -25,6 +25,15 @@ beforeEach(() => {
 })
 
 describe('pads session', () => {
+  it('records into the selected pattern and leaves the other pattern intact', () => {
+    ProjectStore.dispatch(AddClip(trackId, { id: 'one', type: 'midi', loop: true, duration: 8, notes: [] }))
+    ProjectStore.dispatch(AddClip(trackId, { id: 'two', type: 'midi', loop: true, duration: 8, notes: [] }))
+    ProjectStore.dispatch(SetActivePattern(trackId, 'two'))
+    const s = make()
+    hit(s, 38, 2); s.commit(2, 4)
+    expect(track().clips[0].notes).toEqual([])
+    expect(track().clips[1].notes.map(n => n.pitch)).toEqual([38])
+  })
   it('commit creates the loop clip once and later passes reuse it', () => {
     const s = make()
     hit(s, 36, 1)

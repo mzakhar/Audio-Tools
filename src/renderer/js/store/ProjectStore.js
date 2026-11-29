@@ -220,6 +220,19 @@ export function AddTrack(type = 'audio', name = 'Track', ids = {}) {
   }
 }
 
+export function SetActivePattern(trackId, clipId) {
+  return {
+    label: 'Select pattern',
+    execute(state) {
+      const next = JSON.parse(JSON.stringify(state))
+      const track = next.tracks.find(t => t.id === trackId)
+      if (track?.clips?.some(c => c.id === clipId && c.type === 'midi' && c.loop === true)) track.activePatternId = clipId
+      return next
+    },
+    undo(state) { return state }
+  }
+}
+
 export function SetTrackMidiChannel(trackId, channel) {
   return {
     label: `Set track MIDI channel`,
@@ -568,6 +581,7 @@ export function RemoveClip(trackId, clipId) {
       const track = next.tracks.find(t => t.id === trackId)
       if (!track) return next
       track.clips = track.clips.filter(c => c.id !== clipId)
+      if (track.activePatternId === clipId) delete track.activePatternId
       return next
     },
     undo(state) { return state }
