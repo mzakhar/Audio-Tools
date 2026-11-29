@@ -2,7 +2,7 @@
 // track's pattern clip. A shell: grid maths live in sequencer/step-grid.js,
 // edits go through store commands (one undo step each), playback is the app's
 // loop player — this file only draws and turns clicks into commands.
-import ProjectStore, { AddClip, AddMidiNote, RemoveMidiNote, SetMidiClipNotes, TrimClip, SetPadsSettings } from '../store/ProjectStore.js'
+import ProjectStore, { AddClip, AddMidiNote, RemoveMidiNote, SetMidiClipNotes, TrimClip } from '../store/ProjectStore.js'
 import { createPatternControls } from './pattern-controls.js'
 import {
   RESOLUTIONS, LENGTH_BARS, KIT_BANKS, stepBeatsOf, stepCount, gridClipOf, kitRows, pitchRows,
@@ -82,12 +82,10 @@ export class SequencerView {
     if (!track) return
     const duration = bars * this.deps.beatsPerBar()
     if (!clip) {
-      ProjectStore.dispatchBatch([AddClip(track.id, { id: this.deps.newId(), type: 'midi', name: 'Pattern', loop: true, startBeat: 0, duration, notes: [] }), SetPadsSettings({ loopBars: bars })], 'Pattern length')
+      ProjectStore.dispatch(AddClip(track.id, { id: this.deps.newId(), type: 'midi', name: 'Pattern', loop: true, startBeat: 0, duration, notes: [] }))
       return
     }
     const cmds = [TrimClip(track.id, clip.id, clip.offset ?? 0, duration)]
-    // The loop clip is shared with the Pads view, whose Bars setting would trim it back on its next pass.
-    if (clip.loop) cmds.push(SetPadsSettings({ loopBars: bars }))
     ProjectStore.dispatchBatch(cmds, 'Pattern length')
   }
 

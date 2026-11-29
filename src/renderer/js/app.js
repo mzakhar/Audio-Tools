@@ -680,7 +680,7 @@ function selectPattern(trackId, clipId, player, pads = false) {
     ProjectStore.dispatchBatch(commands, 'Select pattern')
   }, () => {
     const clip = ProjectStore.getState().tracks.find(t => t.id === trackId)?.clips?.find(c => c.id === clipId && c.type === 'midi' && c.loop)
-    return clip ? { loopBeats: clip.duration, notes: pads ? (clip.notes ?? []) : playableNotes(clip.notes, clip.duration) } : null
+    return clip ? { loopBeats: clip.duration, notes: playableNotes(clip.notes, clip.duration) } : null
   })
 }
 
@@ -1173,9 +1173,9 @@ function prewarmPads() {
   Promise.resolve(entry?.inst.prewarm?.()).catch(() => {})
 }
 
-const padsLoopBeats = () => _hot.pads.loopBars * _hot.beatsPerBar
-const padsDims = () => ({ loopBars: _hot.pads.loopBars, beatsPerBar: _hot.beatsPerBar })
-const commitPadsPass = () => _padsSession?.commit(_hot.pads.loopBars, _hot.beatsPerBar)
+const padsLoopBeats = () => activePattern(_hot.byId.get(padsTrackIdNow()))?.duration ?? _hot.pads.loopBars * _hot.beatsPerBar
+const padsDims = () => ({ loopBars: padsLoopBeats() / _hot.beatsPerBar, beatsPerBar: _hot.beatsPerBar })
+const commitPadsPass = () => _padsSession?.commit(padsLoopBeats() / _hot.beatsPerBar, _hot.beatsPerBar)
 
 /** The matching release of a view pad (pointer up, key up): a note-off like a hardware pad's, so Repeat lets go. */
 const _padsPressTargets = new Map()
@@ -1532,7 +1532,7 @@ function initPadsView() {
     bpm: () => _hot.bpm,
     beatsPerBar: () => _hot.beatsPerBar,
     loopBeats: padsLoopBeats,
-    notes: () => _padsSession.notes(padsTrackIdNow()),
+    notes: () => playableNotes(_padsSession.notes(padsTrackIdNow()), padsLoopBeats()),
     playHit: (pitch, velocity, time) => {
       if (_hot.pads.muted?.includes(pitch)) return   // muted pads stay in the loop, silent
       const track = _hot.byId.get(padsTrackIdNow())

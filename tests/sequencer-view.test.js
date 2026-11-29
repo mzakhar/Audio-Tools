@@ -81,8 +81,14 @@ describe('SequencerView', () => {
     bars.value = '2'
     bars.dispatchEvent(new Event('change'))
     expect(clip().duration).toBe(8)
-    expect(ProjectStore.getState().pads.loopBars).toBe(2)   // the Pads view shares the loop clip
+    expect(ProjectStore.getState().pads.loopBars).toBe(2)   // default remains unchanged
     expect(view.container.querySelectorAll('.seq-row:first-child .seq-cell')).toHaveLength(32)
+  })
+
+  it('does not change the Pads default when another track length changes', () => {
+    view._setBars(4)
+    expect(clip().duration).toBe(16)
+    expect(ProjectStore.getState().pads.loopBars).toBe(2)
   })
 
   it('shows a non-loop clip length in whole bars and refreshes when meter changes', () => {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import ProjectStore, { AddClip, AddTrack, SetActivePattern } from '../src/renderer/js/store/ProjectStore.js'
+import ProjectStore, { AddClip, AddTrack, RemoveClip, SetActivePattern } from '../src/renderer/js/store/ProjectStore.js'
 import { createPatternControls } from '../src/renderer/js/components/pattern-controls.js'
 
 let container, controls
@@ -16,6 +16,14 @@ beforeEach(() => {
 })
 
 describe('shared pattern controls', () => {
+  it('clears a deleted active selection and restores it on undo', () => {
+    ProjectStore.dispatch(AddClip('t', { id: 'p2', type: 'midi', loop: true, duration: 4, notes: [] }))
+    select('p2')
+    ProjectStore.dispatch(RemoveClip('t', 'p2'))
+    expect(track().activePatternId).toBeUndefined()
+    ProjectStore.undo()
+    expect(track().activePatternId).toBe('p2')
+  })
   it('creates and duplicates patterns, and selects with one undo step', () => {
     container.querySelector('[data-action="duplicate"]').click()
     let clips = track().clips

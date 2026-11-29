@@ -163,4 +163,15 @@ describe('loop player', () => {
     r.player.start(); r.player.queueSwitch(() => { value = 2 }); r.player.stop({ discardSwitch: true })
     expect(value).toBe(1)
   })
+
+  it('keeps its phase when a queued pattern is deleted before the wrap', () => {
+    const r = rig()
+    let applied = false
+    r.player.start()
+    r.player.queueSwitch(() => { applied = true }, () => null)
+    r.run(2.2)
+    expect(applied).toBe(false)
+    expect(r.player.currentBeat()).toBeGreaterThan(4)
+    expect(r.wraps).toEqual([1])
+  })
 })

@@ -19,10 +19,17 @@ describe('patterns', () => {
   })
 
   it('appends an independent non-loop copy after the song on a bar boundary', () => {
-    const pattern = { ...first, duration: 8, notes: [{ id: 'n', pitch: 36 }] }
+    const pattern = { ...first, duration: 8, notes: [{ id: 'n', pitch: 36, startBeat: 0 }] }
     const copy = arrangementCopy({ clips: [pattern, { type: 'midi', startBeat: 2, duration: 5 }, { type: 'midi', loop: true, startBeat: 99, duration: 4 }] }, pattern, 3, 'new')
-    expect(copy).toMatchObject({ id: 'new', loop: false, startBeat: 9, duration: 8, notes: [{ id: 'n', pitch: 36 }] })
+    expect(copy).toMatchObject({ id: 'new', loop: false, startBeat: 9, duration: 8, notes: [{ id: 'n', pitch: 36, startBeat: 0 }] })
     expect(copy.notes).not.toBe(pattern.notes)
     expect(copy.notes[0]).not.toBe(pattern.notes[0])
+  })
+
+  it('counts looping audio as song material and excludes notes outside the pattern', () => {
+    const pattern = { ...first, duration: 4, notes: [{ startBeat: -1 }, { startBeat: 1 }, { startBeat: 4 }] }
+    const copy = arrangementCopy({ clips: [pattern, { type: 'audio', loop: true, startBeat: 8, duration: 4 }] }, pattern, 4, 'copy')
+    expect(copy.startBeat).toBe(12)
+    expect(copy.notes).toEqual([{ startBeat: 1 }])
   })
 })

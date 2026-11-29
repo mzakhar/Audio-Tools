@@ -14,7 +14,7 @@ export function nextPatternName(track) {
 }
 
 export function arrangementCopy(track, pattern, beatsPerBar, id) {
-  const end = Math.max(0, ...(track?.clips ?? []).filter(c => !c.loop).map(c => (c.startBeat ?? 0) + (c.duration ?? 0)))
+  const end = Math.max(0, ...(track?.clips ?? []).filter(c => !(c.type === 'midi' && c.loop)).map(c => (c.startBeat ?? 0) + (c.duration ?? 0)))
   return { ...pattern, id, loop: false, startBeat: Math.ceil(end / beatsPerBar) * beatsPerBar,
-    notes: (pattern.notes ?? []).map(note => ({ ...note })) }
+    notes: (pattern.notes ?? []).filter(note => note.startBeat >= 0 && note.startBeat < pattern.duration).map(note => ({ ...note })) }
 }

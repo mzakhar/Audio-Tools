@@ -7,6 +7,16 @@ import { ghostRects, markRects, biasPos, biasText } from '../pads/lesson-strip.j
 import { KNOB_ROLES, knobLabel } from '../pads/knob-roles.js'
 import { slotLabel, VOICES } from '../pads/kit.js'
 import { createPatternControls } from './pattern-controls.js'
+import { activePattern } from '../sequencer/patterns.js'
+import { resolvePadsTrackId } from '../pads/pads-track.js'
+
+const padsSettings = state => {
+  const pads = { ...DEFAULT_PADS, ...state.pads }
+  const trackId = resolvePadsTrackId(state.tracks, pads.trackId)
+  const clip = activePattern(state.tracks.find(track => track.id === trackId))
+  if (clip) pads.loopBars = clip.duration / (state.timeSignature?.[0] ?? 4)
+  return pads
+}
 
 const FIRST_NOTE = 36
 const BANKS = ['A', 'B', 'C', 'D']
@@ -107,14 +117,14 @@ export class PadsView {
     this._flashTimers = new Map()
     this._pulseTimers = new Map()
     const state = ProjectStore.getState()
-    this._pads = { ...DEFAULT_PADS, ...state.pads }
+    this._pads = padsSettings(state)
     this._beatsPerBar = state.timeSignature?.[0] ?? 4
     this._colours = null
     this._lesson = null
     this._marks = []
     this._unsubTheme = onThemeChange(() => { this._colours = null; this.drawStrip() })
     this._unsub = ProjectStore.subscribe(next => {
-      this._pads = { ...DEFAULT_PADS, ...next.pads }
+      this._pads = padsSettings(next)
       this._beatsPerBar = next.timeSignature?.[0] ?? 4
       this.sync()
     })

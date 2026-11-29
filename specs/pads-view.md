@@ -460,3 +460,7 @@ effect at the next loop wrap; the open Pads pass commits to the outgoing pattern
 Arrange hides pattern clips, and live timeline playback and offline bounce skip
 them. Scheduled audio within the existing 100 ms lookahead cannot be recalled,
 so a selection made very close to the wrap can leave an outgoing hit audible.
+
+# Pattern review follow-up
+
+Pads playback and display use the active kit pattern's length; the saved Bars setting is the default when no pattern exists. Sequencer length edits no longer change another track's Pads default. Arrange copies exclude notes outside the pattern and account for looping audio clips. A deleted queued pattern leaves the running loop phase intact, and deleting the selected clip clears its selection.

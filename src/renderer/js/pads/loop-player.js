@@ -62,7 +62,7 @@ export function createLoopPlayer({
       if (L > 0) {
         for (let k = Math.floor(lastPlayhead / L) + 1; k * L <= playhead; k++) if (k * L > 0) {
           onWrap(k)
-          if (pendingSwitch && k * L >= pendingSwitch.boundary) {
+          if (pendingSwitch && k * L >= pendingSwitch.boundary && (!pendingSwitch.getPattern || pendingSwitch.getPattern())) {
             const boundaryTime = timeOf(k * L)
             const { apply } = pendingSwitch
             pendingSwitch = null
@@ -74,6 +74,7 @@ export function createLoopPlayer({
             playhead = beatAt(t)
             break
           }
+          if (pendingSwitch && k * L >= pendingSwitch.boundary) pendingSwitch = null
         }
       }
     }

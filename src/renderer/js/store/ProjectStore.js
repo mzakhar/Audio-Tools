@@ -581,6 +581,7 @@ export function RemoveClip(trackId, clipId) {
       const track = next.tracks.find(t => t.id === trackId)
       if (!track) return next
       track.clips = track.clips.filter(c => c.id !== clipId)
+      if (track.activePatternId === clipId) delete track.activePatternId
       return next
     },
     undo(state) { return state }
