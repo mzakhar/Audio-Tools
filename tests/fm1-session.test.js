@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { createFm1Sessions } from '../src/renderer/js/fm1/session-manager.js'
 import { allNotesOffBytes } from '../src/renderer/js/fm1/host-core.js'
 import { encodeFlashAsset, unpackRestore } from '../src/renderer/js/fm1/flash-asset.js'
+import { nextLeadMs, smoothRtf } from '../src/renderer/js/fm1/session.js'
 
 const flush = () => new Promise(r => setTimeout(r, 0))
 const R = 44100
@@ -89,7 +90,7 @@ describe('fm1 session (Worker path)', () => {
     workers[0].emit({ type: 'ready' })
     await expect(s.ready).resolves.toBeUndefined()
     expect(seen).toEqual(['ready'])
-    expect(s.status()).toMatchObject({ state: 'ready', path: 'worker', underruns: 0, late: 0, bootTimeout: false, leadMs: 131 })
+    expect(s.status()).toMatchObject({ state: 'ready', path: 'worker', underruns: 0, late: 0, bootTimeout: false, leadMs: 80 })
     expect(s.leadSec).toBeCloseTo(0.08 + 1024 / 48000 + 0.03, 9)
   })
 
@@ -125,7 +126,11 @@ describe('fm1 session (Worker path)', () => {
     ctx.currentTime = 10
     w.emit(block(50 * 1024))
     expect(s.status().underruns).toBe(1)
+    expect(s.status().leadMs).toBe(120)
+    expect(w.sent.at(-2)).toEqual({ type: 'lead', leadFrames: Math.round((0.12 + 1024 / 48000) * R) })
     expect(ctx.sources.at(-1).startAt).toBeCloseTo(10.02, 9)
+    w.emit(block(51 * 1024))
+    expect(ctx.sources.at(-1).startAt - ctx.sources.at(-2).startAt).toBeCloseTo(1024 / 48000, 9)
   })
 
   it('a ready that came from the boot timeout is flagged in status', async () => {
@@ -238,6 +243,22 @@ describe('fm1 session (Worker path)', () => {
     await expect(s.ready).rejects.toThrow('disposed')
     await flush()
     expect(workers).toHaveLength(0)
+  })
+})
+
+describe('adaptive lead and realtime smoothing', () => {
+  it('raises lead only on new underruns, capped without reducing a higher configured lead', () => {
+    expect(nextLeadMs(80, 0, 0)).toBe(80)
+    expect(nextLeadMs(80, 0, 1)).toBe(120)
+    expect(nextLeadMs(120, 1, 2)).toBe(160)
+    expect(nextLeadMs(160, 2, 3)).toBe(200)
+    expect(nextLeadMs(200, 3, 4)).toBe(200)
+    expect(nextLeadMs(240, 3, 4)).toBe(240)
+  })
+  it('smooths new reports and ignores missing samples', () => {
+    expect(smoothRtf(null, 1)).toBe(1)
+    expect(smoothRtf(1, 1.4)).toBeCloseTo(1.1)
+    expect(smoothRtf(1.1, null)).toBe(1.1)
   })
 })
 
