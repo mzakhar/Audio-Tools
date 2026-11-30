@@ -170,6 +170,7 @@ function kick(ctx, output, params, event, t) {
   const decay = 0.11 + params.decay * 0.85
   const f0 = 38 + params.tune * 34
   const osc = ctx.createOscillator()
+  if (event.pitchSt) osc.detune.value = event.pitchSt * 100
   const gain = ctx.createGain()
   const drive = ctx.createWaveShaper()
   drive.curve = driveCurve(ctx, 1.9)
@@ -197,7 +198,7 @@ function kick(ctx, output, params, event, t) {
   click.start(t, Math.random() * NOISE_DUR)
   osc.stop(t + decay + 0.05)
   click.stop(t + 0.03)
-  osc.onended = () => cleanup([osc, gain, drive, click, hp, clickGain])
+  osc.onended = () => { cleanup([osc, gain, drive, click, hp, clickGain]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([osc, click], gain, time) } }
 }
 
@@ -213,6 +214,7 @@ function snare(ctx, output, params, event, t) {
   out.connect(output)
   const oscNodes = SNARE_OSCS.map(([freq, amp, dec]) => {
     const osc = ctx.createOscillator()
+    if (event.pitchSt) osc.detune.value = event.pitchSt * 100
     const gain = ctx.createGain()
     osc.type = 'triangle'
     osc.frequency.setValueAtTime(freq * scale * 1.18, t)
@@ -235,7 +237,7 @@ function snare(ctx, output, params, event, t) {
   noise.connect(hp); hp.connect(lp); lp.connect(noiseGain); noiseGain.connect(out)
   noise.start(t, Math.random() * NOISE_DUR)
   noise.stop(t + noiseDur + 0.05)
-  noise.onended = () => cleanup([...oscNodes, noise, hp, lp, noiseGain, out])
+  noise.onended = () => { cleanup([...oscNodes, noise, hp, lp, noiseGain, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([...oscNodes, noise], out, time) } }
 }
 
@@ -251,6 +253,7 @@ function tom(ctx, output, params, event, t, baseFreq) {
   out.connect(output)
   const oscNodes = TOM_RATIOS.map(([ratio, amp, decMul]) => {
     const osc = ctx.createOscillator()
+    if (event.pitchSt) osc.detune.value = event.pitchSt * 100
     const gain = ctx.createGain()
     osc.type = 'triangle'
     osc.frequency.setValueAtTime(freq * ratio * 1.42, t)
@@ -270,7 +273,7 @@ function tom(ctx, output, params, event, t, baseFreq) {
   noise.connect(bp); bp.connect(noiseGain); noiseGain.connect(out)
   noise.start(t, Math.random() * NOISE_DUR)
   noise.stop(t + 0.07)
-  oscNodes[0].onended = () => cleanup([...oscNodes, noise, bp, noiseGain, out])
+  oscNodes[0].onended = () => { cleanup([...oscNodes, noise, bp, noiseGain, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([...oscNodes, noise], out, time) } }
 }
 
@@ -287,6 +290,7 @@ function rim(ctx, output, params, event, t) {
   // Two short pulses an octave apart, plus a noise tick. ~35 ms total.
   const oscNodes = [[220, 1], [440, 0.7]].map(([freq, amp]) => {
     const osc = ctx.createOscillator()
+    if (event.pitchSt) osc.detune.value = event.pitchSt * 100
     const gain = ctx.createGain()
     osc.type = 'square'
     osc.frequency.value = freq * (0.85 + params.tone * 0.5)
@@ -303,7 +307,7 @@ function rim(ctx, output, params, event, t) {
   noise.connect(noiseGain); noiseGain.connect(bp)
   noise.start(t, Math.random() * NOISE_DUR)
   noise.stop(t + 0.03)
-  oscNodes[0].onended = () => cleanup([...oscNodes, noise, noiseGain, bp, out])
+  oscNodes[0].onended = () => { cleanup([...oscNodes, noise, noiseGain, bp, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([...oscNodes, noise], out, time) } }
 }
 
@@ -335,7 +339,7 @@ function clap(ctx, output, params, event, t) {
     noise.stop(t + offset + dur + 0.04)
     nodes.push(noise, gain)
   })
-  nodes[0].onended = () => cleanup([...nodes, hp, bp, out])
+  nodes[nodes.length - 2].onended = () => { cleanup([...nodes, hp, bp, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop(nodes, out, time) } }
 }
 
@@ -360,7 +364,7 @@ function metallic(ctx, output, params, event, t, kind) {
   const gain = ctx.createGain()
   src.buffer = metalBuffer(ctx, spec.rom)
   // TUNE is the ROM clock rate, exactly as on the hardware.
-  src.playbackRate.value = 0.75 + params.tune * 0.7
+  src.playbackRate.value = (0.75 + params.tune * 0.7) * 2 ** ((event.pitchSt || 0) / 12)
   hp.type = 'highpass'; hp.frequency.value = spec.hp; hp.Q.value = 0.7
   lp.type = 'lowpass'; lp.frequency.value = 13500
   gain.gain.setValueAtTime(v * spec.amp, t)
@@ -381,9 +385,9 @@ function metallic(ctx, output, params, event, t, kind) {
   src.start(t)
   src.stop(t + decay + 0.05)
   const handle = { stop(time = ctx.currentTime) { voiceStop([src], gain, time, 0.008) } }
-  src.onended = () => cleanup([src, hp, lp, ...extra, gain])
-  if (kind === 'ch' && activeOpenHat) activeOpenHat.stop(t)
-  if (kind === 'oh') activeOpenHat = handle
+  src.onended = () => { cleanup([src, hp, lp, ...extra, gain]); event.onended?.() }
+  if (!event.kitManaged && kind === 'ch' && activeOpenHat) activeOpenHat.stop(t)
+  if (!event.kitManaged && kind === 'oh') activeOpenHat = handle
   return handle
 }
 

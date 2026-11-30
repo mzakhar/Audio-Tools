@@ -1,3 +1,4 @@
+import { createKitDialog } from './components/kit-dialog.js'
 /**
  * app.js
  * Entry point. Wires AudioEngine, Palettes, Keyboard, and the views together.
@@ -7,7 +8,7 @@ import AudioEngine from './audio-engine.js'
 import Palettes, { paletteDefaults } from './palettes.js'
 import Keyboard from './keyboard.js'
 import Recorder from './recorder.js'
-import ProjectStore, { AddTrack, AddClip, TrimClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, SetTrackFlashAssets, SetActivePattern } from './store/ProjectStore.js'
+import ProjectStore, { AddTrack, AddClip, TrimClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, ManageKit, SetTrackFlashAssets, SetActivePattern } from './store/ProjectStore.js'
 import RackEngine from './rack/rack-engine.js'
 import { routeChannel, routeMidiEvent } from './midi/midi-routing.js'
 import { holdReducer, dropDeviceHold } from './midi/midi-hold.js'
@@ -23,7 +24,7 @@ import TimelinePlayer, { instrumentFor as scheduledInstrumentFor, preloadKitSamp
 import MidiController from './midi/MidiController.js'
 import { groupInputs } from './midi/device-group.js'
 import { createSmcPadLink } from './pads/smc-pad-link.js'
-import { kitFor, padColours, DEFAULT_KIT_ID, sampleSlot, sliceSlots, instrumentSlot, voiceSlot, copySlot, swapSlots } from './pads/kit.js'
+import { kitFor, padColours, DEFAULT_KIT_ID, sampleSlot, sliceSlots, instrumentSlot, voiceSlot, copySlot, swapSlots, keyboardPad } from './pads/kit.js'
 import { resolvePadsTrackId } from './pads/pads-track.js'
 import { missesOf } from './pads/kit-voices.js'
 import { saveSamples, restoreSamples, missingMessage } from './pads/project-samples.js'
@@ -500,8 +501,8 @@ function instrumentDeps({ output, trackId } = {}) {
     fm1Sessions: fm1Sessions(),
     trackId,
     currentInstrument: trackId ? () => _hot.byId.get(trackId)?.instrument : undefined,
-    mountRack: rack => RackEngine.mount(ctx, rack, {
-      output: out,
+    mountRack: (rack, target = out) => RackEngine.mount(ctx, rack, {
+      output: target,
       getBuffer: fileKey => AudioStore.getBufferOrLoad?.(fileKey) ?? null,
       onParam: (target, value) => {
         const [channelId, param] = target.split('.')
@@ -1179,6 +1180,7 @@ const commitPadsPass = () => _padsSession?.commit(padsLoopBeats() / _hot.beatsPe
 
 /** The matching release of a view pad (pointer up, key up): a note-off like a hardware pad's, so Repeat lets go. */
 const _padsPressTargets = new Map()
+const _padsKeyVoices = new Map()
 function padsRelease(note) {
   const target = _padsPressTargets.get(note)
   _padsPressTargets.delete(note)
@@ -1220,7 +1222,7 @@ function padsNoteOn(trackId, detail, time, rawPitch = detail.pitch) {
   const beat = _loopPlayer.beatAt(time)
   if (beat < 0) return   // count-in
   const { snapGrid, snapStrength, groove } = _hot.pads
-  _padsSession.hit(trackId, { pitch: detail.pitch, velocity: detail.velocity, beat },
+  _padsSession.hit(trackId, { pitch: detail.pitch, velocity: detail.velocity, beat, kitNote: detail.kitNote, pitchSt: detail.pitchSt },
     { loopBeats: padsLoopBeats(), grid: snapGrid, strength: snapStrength, swing: groove }, padsDims())
 }
 
@@ -1239,6 +1241,7 @@ function stopPadsLoop() {
 
 /** A project was replaced (new/open): the pass and the running loop belong to the old one. */
 function resetPadsForNewProject() {
+  _padsKeyVoices.clear()
   _loopPlayer?.stop({ discardSwitch: true })
   _padsSession?.discard()
   _padsView?.setPlaying(false)
@@ -1323,7 +1326,13 @@ async function decodeDropped(file, opts) {
 function putSlots(kitId, slots, label) {
   const kit = kitFor(kitId, _hot.kits)
   if (!kit) return showToast('Kit not found')
-  ProjectStore.dispatchBatch(slotCommands(kitId, kit, !!_hot.kits?.[kitId], slots), label)
+  const track = _hot.byId.get(padsTrackIdNow())
+  const copyId = kitId === DEFAULT_KIT_ID && track ? `kit-${newId()}` : kitId
+  const commands = copyId === kitId ? [] : [
+    SeedKit(copyId, { ...kit, id: copyId, name: `${kit.name} copy` }),
+    SetTrackInstrument(track.id, { ...track.instrument, kitId: copyId })
+  ]
+  ProjectStore.dispatchBatch([...commands, ...slotCommands(copyId, kit, copyId !== kitId || !!_hot.kits?.[kitId], slots)], label)
   refreshPadLeds()
 }
 
@@ -1425,14 +1434,26 @@ function setRepeatHeld(pressed) {
 function runKnobEffects(effects) {
   const commands = []
   const seeded = new Set()
+  let copiedKitId = null
   for (const fx of effects) {
     if (fx.type === 'pads') commands.push(SetPadsSettings(fx.patch))
     else if (fx.type === 'bpm') { if (midiTakeOpen()) showToast('STOP RECORDING TO CHANGE TEMPO'); else commands.push(SetBpm(fx.bpm)) }
     else if (fx.type === 'slot') {
-      const kitId = padsKitId()
+      let kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
       const def = kit?.slots?.[fx.note]
       if (!def) continue
+      if (kitId === DEFAULT_KIT_ID) {
+        const track = _hot.byId.get(padsTrackIdNow())
+        if (!track) continue
+        if (!copiedKitId) {
+          copiedKitId = `kit-${newId()}`
+          commands.push(SeedKit(copiedKitId, { ...kit, id: copiedKitId, name: `${kit.name} copy` }))
+          commands.push(SetTrackInstrument(track.id, { ...track.instrument, kitId: copiedKitId }))
+          seeded.add(copiedKitId)
+        }
+        kitId = copiedKitId
+      }
       if (!_hot.kits?.[kitId] && !seeded.has(kitId)) { seeded.add(kitId); commands.push(SeedKit(kitId, kit)) }   // kit lives in code only: copy it in first
       const { tuneSt, decayMul, filterMul, level } = fx.params
       const perf = { ...def.perf, ...Object.fromEntries(Object.entries({ tuneSt, decayMul, filterMul, level }).filter(([, v]) => v !== undefined)) }
@@ -1516,6 +1537,26 @@ function initPadsRouting() {
   })
 }
 
+let _kitDialog
+function openKitDialog() {
+  _kitDialog ??= createKitDialog({
+    state: () => _hot.kits ?? {},
+    selected: () => padsKitId(),
+    choose: kitId => { const track = padsTrack(); if (track) ProjectStore.dispatch(SetTrackInstrument(track.id, { ...track.instrument, kitId })) },
+    create: (duplicate, name) => {
+      const track = padsTrack()
+      if (!track) return
+      const source = kitFor(track.instrument.kitId, _hot.kits)
+      const id = `kit-${newId()}`
+      const kit = duplicate ? { ...source, name: `${name.trim() || source.name} copy` } : { name: name.trim() || 'New kit', slots: {} }
+      ProjectStore.dispatchBatch([ManageKit('create', id, kit), SetTrackInstrument(track.id, { ...track.instrument, kitId: id })], duplicate ? 'Duplicate kit' : 'New kit')
+    },
+    rename: (id, name) => ProjectStore.dispatch(ManageKit('rename', id, name)),
+    remove: id => ProjectStore.dispatch(ManageKit('delete', id))
+  })
+  _kitDialog.open()
+}
+
 function initPadsView() {
   const container = document.getElementById('pads-view')
   if (!container) return
@@ -1533,11 +1574,11 @@ function initPadsView() {
     beatsPerBar: () => _hot.beatsPerBar,
     loopBeats: padsLoopBeats,
     notes: () => playableNotes(_padsSession.notes(padsTrackIdNow()), padsLoopBeats()),
-    playHit: (pitch, velocity, time) => {
+    playHit: (pitch, velocity, time, duration, note) => {
       if (_hot.pads.muted?.includes(pitch)) return   // muted pads stay in the loop, silent
       const track = _hot.byId.get(padsTrackIdNow())
       const entry = track && liveEntryFor(track)
-      try { entry?.inst.hit?.(pitch, velocity, time) } catch (err) {}
+      try { const voice = entry?.inst.hit?.(note?.kitNote ?? pitch, velocity, time, note?.kitNote === undefined ? undefined : { pitchSt: note.pitchSt }); if (duration != null) voice?.release(time + duration) } catch (err) {}
     },
     playClick: (accent, time) => playClick(AudioEngine.getContext(), AudioEngine.getMasterInput(), accent, time),
     metronome: () => _hot.pads.metronome,
@@ -1581,6 +1622,13 @@ function initPadsView() {
       _padsSession.quantize(padsTrackIdNow(), { loopBeats: padsLoopBeats(), grid, strength, swing })
     },
     onKnob: padsKnob,
+    onKit: openKitDialog,
+    onPadSettings: (note, patch) => editPadSlots(kit => {
+      const slot = kit?.slots?.[note]
+      if (!slot) return {}
+      const { pan, ...rest } = patch
+      return { [note]: { ...slot, ...rest, ...(pan === undefined ? {} : { perf: { ...slot.perf, pan } }) } }
+    }, 'Edit pad'),
     onDropFile: onPadsDropFile,
     onAssign: assignPad,
     onClear: note => editPadSlots(() => ({ [note]: null }), 'Clear pad'),
@@ -1870,6 +1918,7 @@ function initCommandBar() {
   COMMANDS['midi-setup'] = () => openDialog('midi-setup-dialog')
   COMMANDS['controller-map'] = () => _controllerLearn?.open()
   COMMANDS['lessons'] = () => openLessons()
+  COMMANDS['kit'] = () => openKitDialog()
   COMMANDS['fm1-library'] = () => openFm1Library()
   COMMANDS['fm1-device'] = () => {
     const track = _hot.byId.get(_hot.armedId)
@@ -2664,7 +2713,9 @@ function initMidi() {
       if (!track) continue
       // Arrange MIDI take: what this track is told to play, at the time it is told to play it.
       if (_take && (detail.kind === 'note-on' || detail.kind === 'note-off')) {
-        _take.note({ trackId, pitch: detail.pitch, velocity: detail.velocity, on: detail.kind === 'note-on', time, source: `${detail.source ?? detail.device ?? 'keys'}:${detail.channel}` })
+        const mapped = _currentMode === 'pads' && trackId === padsTrackIdNow() && _padsView?.keys && detail.pitch >= 36 + 16 * _padsView.bank && detail.pitch < 52 + 16 * _padsView.bank
+          ? keyboardPad(_padsView.selectedNote(), detail.pitch - 36 - 16 * _padsView.bank) : null
+        _take.note({ trackId, pitch: detail.pitch, velocity: detail.velocity, on: detail.kind === 'note-on', time, source: `${detail.source ?? detail.device ?? 'keys'}:${detail.channel}`, ...(mapped ? { kitNote: mapped.note, pitchSt: mapped.tuneSt } : {}) })
       }
       const entry = liveEntryFor(track)
       if (!entry) continue
@@ -2678,12 +2729,28 @@ function initMidi() {
               continue
             }
             const shaped = shapePadsHit(detail)
-            entry.inst.noteOn(shaped.detail.pitch, shaped.detail.velocity, time, shaped.override)
-            padsNoteOn(trackId, shaped.detail, time, detail.pitch)
+            if (_padsView?.keys && detail.pitch >= 36 + 16 * _padsView.bank && detail.pitch < 52 + 16 * _padsView.bank) {
+              const mapped = keyboardPad(_padsView.selectedNote(), detail.pitch - 36 - 16 * _padsView.bank)
+              shaped.detail.pitch = mapped.note
+              shaped.override = { ...shaped.override, pitchSt: mapped.tuneSt }
+              const voice = entry.inst.noteOn(shaped.detail.pitch, shaped.detail.velocity, time, shaped.override)
+              const key = `${trackId}:${detail.pitch}`
+              if (detail.source !== 'repeat') _padsKeyVoices.set(key, [])
+              _padsKeyVoices.get(key)?.push(voice)
+              padsNoteOn(trackId, { ...shaped.detail, pitch: detail.pitch, kitNote: mapped.note, pitchSt: mapped.tuneSt }, time, detail.pitch)
+            } else {
+              const voice = entry.inst.noteOn(shaped.detail.pitch, shaped.detail.velocity, time, shaped.override)
+              const key = `${trackId}:${detail.pitch}`
+              if (detail.source !== 'repeat') _padsKeyVoices.set(key, [])
+              _padsKeyVoices.get(key)?.push(voice)
+              padsNoteOn(trackId, shaped.detail, time, detail.pitch)
+            }
           } else entry.inst.noteOn(detail.pitch, detail.velocity, time)
         }
         else if (detail.kind === 'note-off') {
-          entry.inst.noteOff(detail.pitch, time)
+          const key = `${trackId}:${detail.pitch}`
+          if (_padsKeyVoices.has(key)) { for (const voice of _padsKeyVoices.get(key)) voice?.release(time); _padsKeyVoices.delete(key) }
+          else entry.inst.noteOff(detail.pitch, time)
           if (_heldPads.delete(detail.pitch)) _repeat?.release(detail.pitch)
         }
         // ponytail: CC1/7/11/120/123 mapped. Add a CC-learn map when a sixth matters.

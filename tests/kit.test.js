@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { kitFor, slotParams, velocityTimbre, DEFAULT_KIT_ID, instrumentSlot, slotLabel, padColours, voiceSlot, VOICES, copySlot, swapSlots } from '../src/renderer/js/pads/kit.js'
+import { kitFor, slotParams, velocityTimbre, DEFAULT_KIT_ID, instrumentSlot, slotLabel, padColours, voiceSlot, VOICES, copySlot, swapSlots, chokeTargets, chokeGroup, keyboardPad, noteName } from '../src/renderer/js/pads/kit.js'
 import { padBank } from '../src/renderer/js/instruments/pad-map.js'
 
 describe('kitFor', () => {
@@ -27,7 +27,7 @@ describe('kitFor', () => {
 
   it('puts 42, 44 and 46 in one hat choke group; only 46 is open', () => {
     const { slots } = kitFor(DEFAULT_KIT_ID)
-    expect([42, 44, 46].map(n => slots[n].group)).toEqual(['hat', 'hat', 'hat'])
+    expect([42, 44, 46].map(n => slots[n].group)).toEqual([1, 1, 1])
     expect(slots[46].open).toBe(true)
     expect(slots[42].open).toBeUndefined()
     expect(slots[36].group).toBeUndefined()
@@ -79,5 +79,22 @@ describe('instrument slots and slot edits', () => {
     const kit = { slots: { 36: { voice: 'bd', params: {} }, 38: { voice: 'sd', params: {} } } }
     expect(swapSlots(kit, 36, 38)).toEqual({ 36: kit.slots[38], 38: kit.slots[36] })
     expect(swapSlots(kit, 36, 39)).toEqual({ 36: null, 39: kit.slots[36] })
+  })
+})
+
+
+describe('kit performance mapping', () => {
+  it('chokes only other pads in the same nonzero group, including legacy hats', () => {
+    const voices = [{ pitch: 42, group: 1 }, { pitch: 46, group: 1 }, { pitch: 50, group: 2 }]
+    expect(chokeGroup({ group: 'hat' })).toBe(1)
+    expect(chokeGroup({ group: 9 })).toBe(0)
+    expect(chokeTargets(voices, 42, 1)).toEqual([voices[1]])
+    expect(chokeTargets(voices, 42, 0)).toEqual([])
+  })
+  it('maps the bank to semitone offsets and note labels', () => {
+    expect(keyboardPad(42, 0)).toEqual({ note: 42, tuneSt: 0 })
+    expect(keyboardPad(42, 15)).toEqual({ note: 42, tuneSt: 15 })
+    expect(noteName(60)).toBe('C4')
+    expect(noteName(61)).toBe('C\u266f4')
   })
 })

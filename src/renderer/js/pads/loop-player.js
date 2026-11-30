@@ -41,7 +41,7 @@ export function createLoopPlayer({
       for (const { note, beat, k } of notesInWindow(pattern?.notes ?? notes(), L, from - origin, to - origin)) {
         // A pass-added hit already sounded live in its own lap; its snapped copy plays from the next lap.
         if (note.lap === k) continue
-        playHit(note.pitch, note.velocity ?? 0.8, timeOf(beat + origin), note.duration == null ? undefined : beatsToSeconds(note.duration, anchorBpm))
+        playHit(note.pitch, note.velocity ?? 0.8, timeOf(beat + origin), note.duration == null ? undefined : beatsToSeconds(note.duration, anchorBpm), note)
       }
     }
     // Count-in clicks always sound; the metronome setting gates the rest.

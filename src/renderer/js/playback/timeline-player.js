@@ -64,12 +64,12 @@ export function instrumentFor(track, { palettes, ctx, output, rackHandles, kits,
     if (!kit) return null
     // Instrument slots: palette and pack play here (and in the bounce, on its own ctx).
     // ponytail: rack/FM-1 slots are silent in Arrange — no rackHandles/fm1 key per pad; wire when wanted.
-    const buildInstrument = descriptor => (descriptor.type === 'palette' || descriptor.type === 'pack')
-      ? descriptorInstrumentFor(descriptor, { palettes, ctx, output, kits, packFor, sampleStoreFor, userSampleStoreFor })
+    const buildInstrument = (descriptor, key, target = output) => (descriptor.type === 'palette' || descriptor.type === 'pack')
+      ? descriptorInstrumentFor(descriptor, { palettes, ctx, output: target, kits, packFor, sampleStoreFor, userSampleStoreFor })
       : null
     const inst = kitInstrument(kit, { ctx, output, sampleStore: userSampleStoreFor?.(ctx), buildInstrument, key: trackId ?? track.id })
-    if (Object.values(kit.slots).some(def => def?.voice === 'instrument')) packInstruments?.push(inst)   // its slot instruments end with playback
-    return (note, time) => inst.hit(note.pitch, note.velocity ?? 0.8, time)
+    packInstruments?.push(inst)
+    return (note, time, stopTime) => inst.hit(note.kitNote ?? note.pitch, note.velocity ?? 0.8, time, note.kitNote === undefined ? undefined : { pitchSt: note.pitchSt })?.release(stopTime)
   }
   if (instrument.type === 'fm1') {
     const key = trackId ?? track.id

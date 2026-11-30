@@ -587,3 +587,35 @@ it('maps pad position to velocity, clamped at its edges', () => {
   expect(padVelocity(60, 10, 100)).toBe(79)
   expect(padVelocity(-10, 10, 100)).toBe(127)
 })
+
+
+describe('kit controls', () => {
+  it('opens kits and reports pan, gate and choke edits', () => {
+    const onKit = vi.fn(), onPadSettings = vi.fn()
+    mount({ onKit, onPadSettings })
+    root.querySelector('.pads-kit').click()
+    expect(onKit).toHaveBeenCalledOnce()
+    for (const [selector, value] of [['.pads-pan', '-0.5'], ['.pads-gate', 'gate'], ['.pads-group', '3']]) {
+      const el = root.querySelector(selector); el.value = value; el.dispatchEvent(new Event('change'))
+    }
+    expect(onPadSettings.mock.calls).toEqual([[36, { pan: -0.5 }], [36, { gate: true }], [36, { group: 3 }]])
+  })
+  it('keys mode keeps the selected sound and labels all pads as pitches', () => {
+    mount()
+    view.selectPad(38)
+    root.querySelector('.pads-keys').click()
+    expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('C4')
+    expect(pad(1).querySelector('.pads-pad-name').textContent).toBe('C\u266f4')
+    expect(pad(1).getAttribute('aria-label')).toBe('Pad 2 C\u266f4')
+    pad(5).dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }))
+    expect(view.selectedNote()).toBe(38)
+    expect(triggerPad).toHaveBeenCalledWith(41, expect.any(Number))
+    view.flashPad(41, 100)
+    expect(view.selectedNote()).toBe(38)
+  })
+  it('includes a sample’s tuning in chromatic labels', () => {
+    mount({ getKit: () => ({ slots: { 36: { voice: 'sample', perf: { tuneSt: 3 } } } }) })
+    root.querySelector('.pads-keys').click()
+    expect(pad(0).querySelector('.pads-pad-name').textContent).toBe('D\u266f4')
+  })
+})

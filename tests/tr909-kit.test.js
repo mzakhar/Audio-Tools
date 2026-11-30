@@ -66,6 +66,16 @@ describe('909 cymbal ROM', () => {
 })
 
 describe('909 voices', () => {
+  it('keeps the clap tail connected until its last source ends', () => {
+    const ctx = makeCtx()
+    const ended = vi.fn()
+    createTr909Voice(ctx, ctx.createGain(), 'cp', makeKitParams(), { onended: ended }, 0)
+    const sources = ctx.created.filter(n => n.kind === 'bufsrc')
+    expect(sources[0].onended).toBeUndefined()
+    sources.at(-1).onended()
+    expect(ended).toHaveBeenCalledOnce()
+    expect(sources.every(source => source.disconnect.mock.calls.length)).toBe(true)
+  })
   it('start and schedule a stop for every source they create', () => {
     const params = makeKitParams()
     for (const inst of INSTRUMENTS) {

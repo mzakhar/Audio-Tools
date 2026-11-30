@@ -27,14 +27,14 @@ export function createTakeRecorder({ startTime, playBeat = 0, bpm, beatsPerBar =
     // Played during the count-in: kept only if still sounding when the take starts, from its start.
     if (time <= startTime) return
     const start = beatAt(Math.max(held.time, startTime))
-    done.push({ trackId: held.trackId, pitch: held.pitch, velocity: held.velocity, start, end: Math.max(beatAt(time), start + MIN_DURATION) })
+    done.push({ trackId: held.trackId, pitch: held.pitch, velocity: held.velocity, kitNote: held.kitNote, pitchSt: held.pitchSt, start, end: Math.max(beatAt(time), start + MIN_DURATION) })
   }
 
   return {
-    note({ trackId, pitch, velocity = 0, on, time, source = '' }) {
+    note({ trackId, pitch, velocity = 0, on, time, source = '', kitNote, pitchSt }) {
       const key = `${trackId}:${source}:${pitch}`
       close(key, time)   // a re-trigger closes the open note; a note-off closes it
-      if (on) open.set(key, { trackId, pitch, velocity, time })
+      if (on) open.set(key, { trackId, pitch, velocity, time, kitNote, pitchSt })
     },
 
     finish(endTime) {
@@ -60,6 +60,7 @@ export function createTakeRecorder({ startTime, playBeat = 0, bpm, beatsPerBar =
             notes: notes.map(note => ({
               id: newId(),
               pitch: note.pitch,
+              ...(note.kitNote === undefined ? {} : { kitNote: note.kitNote, pitchSt: note.pitchSt }),
               startBeat: note.start - startBeat,
               duration: note.end - note.start,
               velocity: note.velocity / 127

@@ -261,3 +261,27 @@ describe('kitSampleIds / preloadKitSamples', () => {
     expect(get.mock.calls.map(c => c[0])).toEqual(['a', 'b'])
   })
 })
+
+it('schedules kit gate release at note end and uses recorded keyboard offset', () => {
+  const gains = [], sources = []
+  const param = () => ({ value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn(), cancelScheduledValues: vi.fn() })
+  const ctx = {
+    currentTime: 0,
+    createGain() { const node = { gain: param(), connect: vi.fn() }; gains.push(node); return node },
+    createBufferSource() { const node = { playbackRate: param(), connect: vi.fn(), start: vi.fn(), stop: vi.fn() }; sources.push(node); return node }
+  }
+  const kits = { k: { slots: { 36: { voice: 'sample', sampleId: 's', gate: true, start: 0, end: 2 } } } }
+  const play = scheduledInstrumentFor({ id: 't', instrument: { type: 'kit', kitId: 'k' } }, { ctx, output: {}, kits, userSampleStoreFor: () => ({ peek: () => ({ duration: 2 }) }) })
+  play({ pitch: 40, kitNote: 36, pitchSt: 12, velocity: 1 }, 1, 1.5)
+  expect(sources[0].playbackRate.value).toBe(2)
+  expect(gains[0].gain.setTargetAtTime).toHaveBeenCalledWith(0, 1.5, expect.any(Number))
+})
+
+it('tracks ordinary kit voices for transport disposal', () => {
+  const ctx = {}
+  const packInstruments = []
+  const kits = { k: { slots: { 36: { voice: 'bd' } } } }
+  scheduledInstrumentFor({ id: 't', instrument: { type: 'kit', kitId: 'k' } }, { ctx, output: {}, kits, packInstruments })
+  expect(packInstruments).toHaveLength(1)
+  expect(packInstruments[0].dispose).toBeTypeOf('function')
+})

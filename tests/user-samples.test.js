@@ -93,8 +93,8 @@ describe('kitInstrument sample voice', () => {
     slots: {
       36: sampleSlot({ sampleId: 'smp-a', name: 'a', start: 1, end: 2 }),
       37: { ...sampleSlot({ sampleId: 'smp-gone', name: 'g', start: 0, end: 1 }) },
-      38: { ...sampleSlot({ sampleId: 'smp-a', name: 'a', start: 0, end: 1 }), group: 'g' },
-      39: { ...sampleSlot({ sampleId: 'smp-a', name: 'a', start: 0, end: 3 }), group: 'g', open: true }
+      38: { ...sampleSlot({ sampleId: 'smp-a', name: 'a', start: 0, end: 1 }), group: 1 },
+      39: { ...sampleSlot({ sampleId: 'smp-a', name: 'a', start: 0, end: 3 }), group: 1, open: true }
     }
   }
   const store = () => ({

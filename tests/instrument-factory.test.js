@@ -73,10 +73,12 @@ describe('instrumentFor', () => {
   it('builds a playable instrument from a rack descriptor', () => {
     const onEvent = vi.fn()
     const handle = { mods: new Map([['m1', { def: { type: 'midi-in' }, inst: { onEvent } }]]), nodes: new Map(), cables: [] }
-    const deps = { ctx: { currentTime: 0 }, racks: { r1: { id: 'r1' } }, mountRack: vi.fn(() => handle) }
+    const output = {}
+    const deps = { ctx: { currentTime: 0 }, output, racks: { r1: { id: 'r1' } }, mountRack: vi.fn(() => handle) }
     const inst = instrumentFor({ type: 'rack', rackId: 'r1' }, deps)
     inst.noteOn(60, 100)
     expect(deps.mountRack).toHaveBeenCalledOnce()
+    expect(deps.mountRack).toHaveBeenCalledWith(deps.racks.r1, output)
     expect(onEvent).toHaveBeenCalledWith('note', { type: 'note-on', note: 60, velocity: 100, time: 0 })
     inst.noteOff(60)
     expect(onEvent).toHaveBeenLastCalledWith('note', { type: 'note-off', note: 60, time: 0 })

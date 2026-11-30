@@ -11,6 +11,12 @@ const rec = (opts = {}) => createTakeRecorder({ startTime: S, playBeat: 8, bpm, 
 const at = beats => S + beats * spb   // audio time `beats` after the anchor
 
 describe('createTakeRecorder', () => {
+  it('preserves chromatic pad mapping through an Arrange take', () => {
+    const r = rec()
+    r.note({ trackId: 't1', pitch: 40, kitNote: 36, pitchSt: 4, velocity: 100, on: true, time: at(0) })
+    r.note({ trackId: 't1', pitch: 40, on: false, time: at(1) })
+    expect(r.finish(at(2))[0].clip.notes[0]).toMatchObject({ pitch: 40, kitNote: 36, pitchSt: 4 })
+  })
   it('empty take -> []', () => {
     expect(rec().finish(at(4))).toEqual([])
   })

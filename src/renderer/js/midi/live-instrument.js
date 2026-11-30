@@ -72,7 +72,7 @@ export function instrumentFor(instrument, { palettes, ctx, output, racks, kits, 
       if (handle || unusable) return
       // ponytail: live rack mount is independent of TimelinePlayer's, so a rack
       // played live during transport is mounted twice. Share handles if CPU bites.
-      handle = mountRack(rack)
+      handle = mountRack(rack, output)
       moduleId = [...handle.mods].find(([, entry]) => entry.def?.type === 'midi-in')?.[0]
       if (!moduleId) { RackEngine.unmount(handle); handle = null; unusable = true; return }
       // A wheel deflected before the first note still has to be heard on it.
@@ -123,7 +123,7 @@ export function instrumentFor(instrument, { palettes, ctx, output, racks, kits, 
     // Perf (knob layer) is read live, so a knob detent never rebuilds the instrument.
     const perfFor = getKits ? note => kitFor(instrument.kitId, getKits())?.slots?.[note]?.perf : undefined
     // Instrument slots build through this same factory. No fm1Sessions: an FM-1 is one device per track, never a pad.
-    const buildInstrument = (descriptor, key) => instrumentFor(descriptor, { palettes, ctx, output, racks, kits, getKits, mountRack, packFor, sampleStoreFor, userSampleStoreFor, onStatus, trackId: key })
+    const buildInstrument = (descriptor, key, target = output) => instrumentFor(descriptor, { palettes, ctx, output: target, racks, kits, getKits, mountRack, packFor, sampleStoreFor, userSampleStoreFor, onStatus, trackId: key })
     return kit ? kitInstrument(kit, { ctx, output, perfFor, sampleStore: userSampleStoreFor?.(ctx), buildInstrument, key: trackId || 'kit' }) : null
   }
 

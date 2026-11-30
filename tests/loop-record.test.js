@@ -148,3 +148,8 @@ describe('post recording edits', () => {
     expect(notes[0].startBeat).toBe(0.3)
   })
 })
+
+it('keeps selected kit sound and keyboard offset in recorded notes', () => {
+  const pass = passAddHit(newPass(), { pitch: 40, velocity: 100, beat: 1, kitNote: 36, pitchSt: 4 }, opts)
+  expect(applyPass([], pass)[0]).toMatchObject({ pitch: 40, kitNote: 36, pitchSt: 4 })
+})
