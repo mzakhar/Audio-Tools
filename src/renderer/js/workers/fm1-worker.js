@@ -9,7 +9,7 @@
 //
 // in:  boot { module, package, mhz, leadFrames, sampleRate, blockFrames, sectors? }   consumed { frame }
 //      midi { bytes, frame?, src? }   panic { bytes }   drop { frame? }   key { id, down }   enc { id, clicks }
-//      pot { value }   lcd { on }   snapshot { request, since }
+//      pot { value }   lcd { on }   snapshot { request, since }   lead { leadFrames }
 // out: ready { timedOut, flashRevision }   error { reason, message }   block { l, r, frame }
 //      lcd { lcd|null, leds }   status { rtf, starved, late, dropped, flashRevision }
 //      snapshot { request, revision, changed, sectors } | { request, reason: 'busy-timeout' }
@@ -86,6 +86,7 @@ self.onmessage = (e) => {
   if (m.type === 'boot') { boot(m); return }
   if (!run) return
   if (m.type === 'consumed') base = { frame: toEmu(m.frame), wall: now() }
+  else if (m.type === 'lead') lead = m.leadFrames
   else if (m.type === 'midi') run.midi(m.bytes, m.frame === undefined ? undefined : toEmu(m.frame), m.src)
   else if (m.type === 'panic') run.panic(m.bytes)
   else if (m.type === 'drop') run.drop(m.frame === undefined ? undefined : toEmu(m.frame))

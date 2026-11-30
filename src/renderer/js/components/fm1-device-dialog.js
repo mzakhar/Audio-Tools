@@ -17,15 +17,25 @@ const ENC_WHEEL_PX = 40   // wheel distance per encoder click
 const ENC_DRAG_PX = 12    // vertical drag per encoder click
 const POT_STEP = 16
 
-/** Status line text. Pure. `strained` = the audio broke up since the dialog opened. */
-export function statusLine(status, { strained = false } = {}) {
+/** Status line text. Pure. `late` = audio arrived late since the dialog opened. */
+export function statusLine(status, { late = false, mhz, minMhz } = {}) {
   if (!status) return 'The device is not available.'
   if (status.state === 'booting') return 'Starting the device…'
   if (status.state === 'failed') return failureText(status.reason)
   if (status.state === 'disposed') return 'The device is stopped.'
   const rtf = Number.isFinite(status.rtf) ? ` · ${status.rtf.toFixed(1)}x realtime` : ''
   const slowBoot = status.bootTimeout ? ' · The firmware took over 8 s to start.' : ''
-  return `Running${rtf}${slowBoot}${strained ? ' · Struggling to keep up: lower the clock in the instrument settings.' : ''}`
+  let warning = ''
+  if (Number.isFinite(status.rtf) && status.rtf < 1) {
+    const advice = Number.isFinite(minMhz) && mhz > minMhz
+      ? 'lower the clock in the instrument settings.'
+      : Number.isFinite(minMhz) ? 'the firmware is too heavy for this computer at its minimum clock.'
+        : 'the firmware may be too heavy for this computer; its minimum clock is unknown.'
+    warning = ` · Struggling to keep up: ${advice}`
+  } else if (late && status.rtf >= 1 && status.path === 'worker') {
+    warning = ` · Audio arrived late - buffer raised to ${status.leadMs} ms.`
+  }
+  return `Running${rtf}${slowBoot}${warning}`
 }
 
 const make = (tag, className, attrs = {}) => {
@@ -52,8 +62,8 @@ export function createFm1DeviceDialog({ getSession, getTrack, trackNumber, compa
   let session = null
   let unLcd = null
   let unStatus = null
-  let strained = false
-  let baseline = { underruns: 0, starved: 0 }
+  let late = false
+  let baseline = 0
   const releasers = new Set()      // held controls, released when the dialog closes
   const leds = new Map()           // matrix id → element
   const pots = new Map()           // trackId → last pot value, so reopening shows where it was
@@ -210,9 +220,10 @@ export function createFm1DeviceDialog({ getSession, getTrack, trackNumber, compa
     const status = session?.status?.() ?? null
     // a replaced device (failed, re-acquired, or released) is re-bound once the store settles
     if (status?.state === 'disposed') queueMicrotask(refresh)
-    if (status && (status.underruns > baseline.underruns || status.starved > baseline.starved)) strained = true
-    statusEl.textContent = statusLine(status, { strained })
-    statusEl.classList.toggle('warn', !status || status.state === 'failed' || strained)
+    if (status?.underruns > baseline) late = true
+    const descriptor = fm1Descriptor(getTrack(trackId)?.instrument)
+    statusEl.textContent = statusLine(status, { late, mhz: descriptor.mhz, minMhz: compatFor?.(descriptor.firmwareHash)?.minMhz })
+    statusEl.classList.toggle('warn', !status || status.state === 'failed' || status.rtf < 1 || late)
     // A saved state that cannot be loaded is never replaced silently: resetting is this explicit button.
     resetBtn.hidden = !(status?.state === 'failed' && String(status.reason).startsWith('flash-'))
     exportBtn.disabled = importBtn.disabled = status?.state !== 'ready'
@@ -246,9 +257,9 @@ export function createFm1DeviceDialog({ getSession, getTrack, trackNumber, compa
     const n = trackNumber?.(id)
     title.textContent = `FM-1 · ${track?.name || 'MIDI'}${n ? ` · track ${n}` : ''}`
     session = getSession(id)
-    strained = false
+    late = false
     const first = session?.status?.()
-    baseline = { underruns: first?.underruns ?? 0, starved: first?.starved ?? 0 }
+    baseline = first?.underruns ?? 0
     showPot(pots.get(id))
     noteEl.textContent = [
       session?.path === 'worker' ? 'Worker mode: about 100 ms latency on this connection.' : '',

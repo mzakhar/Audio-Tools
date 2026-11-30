@@ -92,6 +92,8 @@ Internal sequencer and panel gestures are reproducible only when their initial s
 
 ## Phase 0 results (2026-11-27)
 
+Live Chrome follow-up (2026-11-29): SLOOP at its 120 MHz minimum showed intermittent Worker dropouts despite render speeds around realtime. The Worker lead now increases by 40 ms per underrun up to 200 ms, without decay; status smooths render speed and respects the firmware's catalog minimum when suggesting a clock change. Real-device browser validation of this adjustment remains pending.
+
 Spike: `spikes/fm1/` on branch `mzakhar/fm1-spike` (README has rebuild and run commands; raw tables in
 `spikes/fm1/results/`). Reference machine: Ryzen 7 2700X (8 cores), Windows 11, Electron 33.4.11 (Chromium 130),
 node 20+. Real Chrome was not driven; Electron served as the Chromium host for localhost, LAN http and file://.

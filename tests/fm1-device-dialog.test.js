@@ -153,9 +153,9 @@ describe('fm1 device dialog', () => {
     el.close()
     session.state = { state: 'ready', rtf: 1, underruns: 0, starved: 0 }
     dialog.open('t1')
-    session.state = { state: 'ready', rtf: 1, underruns: 3, starved: 0 }
+    session.state = { state: 'ready', path: 'worker', leadMs: 120, rtf: 1, underruns: 3, starved: 0 }
     session.statusSubs.at(-1)()
-    expect(document.querySelector('.fm1d-status').textContent).toMatch(/Struggling to keep up/)
+    expect(document.querySelector('.fm1d-status').textContent).toMatch(/Audio arrived late - buffer raised to 120 ms/)
     expect(document.querySelector('.fm1d-status').classList.contains('warn')).toBe(true)
   })
 })
@@ -211,6 +211,15 @@ describe('fm1 device dialog follows the store', () => {
 })
 
 describe('statusLine', () => {
+  it('distinguishes slow rendering from late audio and respects minimum clock', () => {
+    const ready = { state: 'ready', path: 'worker', rtf: 0.9, leadMs: 120 }
+    expect(statusLine(ready, { mhz: 160, minMhz: 120 })).toMatch(/lower the clock/)
+    expect(statusLine(ready, { mhz: 120, minMhz: 120 })).toMatch(/too heavy.*minimum clock/)
+    expect(statusLine(ready, { mhz: 120 })).toMatch(/minimum clock is unknown/)
+    expect(statusLine({ ...ready, rtf: 1.1 }, { late: true })).toMatch(/buffer raised to 120 ms/)
+    expect(statusLine({ ...ready, rtf: 1.1 }, { late: true })).not.toMatch(/Struggling/)
+    expect(statusLine({ ...ready, rtf: null }, { late: true })).not.toMatch(/Struggling|Audio arrived/)
+  })
   it('covers each state', () => {
     expect(statusLine(null)).toMatch(/not available/)
     expect(statusLine({ state: 'booting' })).toMatch(/Starting/)

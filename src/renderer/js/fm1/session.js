@@ -19,6 +19,14 @@ const CAP_FLUSH_MS = 1000        // finish() stops waiting for the worklet's las
 const SNAPSHOT_MS = 3000         // snapshotFlash gives up on a silent Worker (it answers by 1.5 s)
 export const BLOCK_FRAMES = 1024 // Worker path block, in output (context-rate) frames
 
+export function nextLeadMs(lead, previousUnderruns, underruns) {
+  return underruns > previousUnderruns ? Math.max(lead, Math.min(200, lead + 40)) : lead
+}
+
+export function smoothRtf(previous, value) {
+  return Number.isFinite(value) ? (Number.isFinite(previous) ? previous * 0.75 + value * 0.25 : value) : previous
+}
+
 export function createFm1Session({
   ctx, key, descriptor, output, getModule, getWasmBytes, readFirmware, readFlash = async () => null,
   useWorklet = false, loadWorklet, createWorker, createWorkletNode, leadMs = 80,
@@ -57,7 +65,7 @@ export function createFm1Session({
   const leadSec = () => (path === 'worklet' ? 0.02 : horizonSec() + 0.03)
   let bootTimeout = false
   const flashStatus = () => ({ ...flash, dirty: flash.revision !== flash.savedRevision })
-  const status = () => ({ state, reason, path, ...counters, bootTimeout, leadMs: Math.round(leadSec() * 1000), flash: flashStatus() })
+  const status = () => ({ state, reason, path, ...counters, bootTimeout, leadMs: path === 'worker' ? leadMs : 20, flash: flashStatus() })
   const emit = () => { const s = status(); for (const cb of statusCbs) cb(s) }
   const post = (m, t) => { try { port?.postMessage(m, t) } catch {} }
 
@@ -103,7 +111,16 @@ export function createFm1Session({
     const t = ctx.currentTime, rate = ctx.sampleRate
     let at = anchor ? (anchor.ctxFrame + frame - anchor.frame) / rate : -1
     if (at < t) {
-      if (anchor) counters.underruns++
+      if (anchor) {
+        const previous = counters.underruns++
+        const next = nextLeadMs(leadMs, previous, counters.underruns)
+        if (next !== leadMs) {
+          leadMs = next
+          post({ type: 'lead', leadFrames: Math.round(horizonSec() * FM1_RATE) })
+        }
+        lastReport = -Infinity
+        emit()
+      }
       const ctxFrame = Math.ceil((t + START_PAD) * rate - 1e-6)
       anchor = { ctxFrame, time: ctxFrame / rate, frame }
       at = anchor.time
@@ -156,7 +173,7 @@ export function createFm1Session({
       else res({ ok: true, changed: !!m.changed, records: m.sectors ? unpackRestore(m.sectors) : [], revision: m.revision })
     } else if (m.type === 'status') {
       if (m.flashRevision !== undefined) flash.revision = m.flashRevision
-      counters.rtf = m.rtf ?? counters.rtf
+      counters.rtf = smoothRtf(counters.rtf, m.rtf)
       counters.starved = m.starved ?? counters.starved
       counters.late = m.late ?? counters.late
       counters.dropped = m.dropped ?? counters.dropped
@@ -266,6 +283,7 @@ export function createFm1Session({
         held.clear()
         path = 'worker'
         worker = port = w
+        post({ type: 'lead', leadFrames: Math.round(horizonSec() * FM1_RATE) })
         w.onmessage = (ev) => onMessage(ev.data)
         w.onerror = () => fail('wasm-failed')
         if (lcdOn) post({ type: 'lcd', on: true })
