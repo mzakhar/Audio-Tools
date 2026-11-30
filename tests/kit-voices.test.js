@@ -235,6 +235,94 @@ describe('kitInstrument: instrument slots', () => {
 
 
 describe('gate, pan and choke', () => {
+  it('keeps a choked instrument tail silent when the pad is hit again', () => {
+    const ctx = makeCtx()
+    const children = []
+    const buildInstrument = vi.fn((descriptor, key, target) => {
+      const child = { target, noteOn: vi.fn(), noteOff: vi.fn(), dispose: vi.fn() }
+      children.push(child)
+      return child
+    })
+    const slots = { 36: { voice: 'instrument', instrument: { type: 'palette' }, group: 1, gate: true }, 37: { voice: 'bd', group: 1 } }
+    const inst = kitInstrument({ slots }, { ctx, output: ctx.createGain(), buildInstrument })
+    inst.hit(36, 1, 0).release(0.1)
+    const oldGain = children[0].target
+    inst.hit(37, 1, 0.2)
+    expect(oldGain.gain.setTargetAtTime).toHaveBeenCalledWith(0, 0.2, expect.any(Number))
+    inst.hit(36, 1, 0.3)
+    expect(children[1].target).not.toBe(oldGain)
+    expect(oldGain.gain.setValueAtTime).not.toHaveBeenCalledWith(1, 0.3)
+    ctx.currentTime = 0.4
+    inst.hit(36, 1, 0.4)
+    expect(children[0].dispose).toHaveBeenCalledOnce()
+    expect(oldGain.disconnect).toHaveBeenCalledOnce()
+    inst.dispose()
+    expect(children.every(child => child.dispose.mock.calls.length && child.target.disconnect.mock.calls.length)).toBe(true)
+  })
+  it('chokes a long instrument release after ten seconds', () => {
+    const ctx = makeCtx()
+    const inst = kitInstrument({ slots: { 36: { voice: 'instrument', instrument: { type: 'palette' }, group: 1 }, 37: { voice: 'bd', group: 1 } } }, {
+      ctx, output: ctx.createGain(), buildInstrument: () => ({ noteOn() {}, noteOff() {}, dispose() {} })
+    })
+    inst.hit(36, 1, 0)
+    const gain = ctx.gains[1]
+    ctx.currentTime = 11
+    inst.hit(37, 1, 11)
+    expect(gain.gain.setTargetAtTime).toHaveBeenCalledWith(0, 11, expect.any(Number))
+    inst.dispose()
+  })
+  it('chokes a gate before its already scheduled release and stops it on dispose', () => {
+    const ctx = makeCtx()
+    const inst = kitInstrument({ slots: { 36: { voice: 'bd', gate: true, group: 1 }, 37: { voice: 'bd', group: 1 } } }, { ctx, output: ctx.createGain() })
+    inst.hit(36, 1, 1).release(4)
+    inst.hit(37, 1, 2)
+    expect(ctx.gains[1].gain.setTargetAtTime).toHaveBeenCalledWith(0, 2, expect.any(Number))
+    inst.dispose()
+    expect(ctx.gains[1].gain.setTargetAtTime).toHaveBeenCalledWith(0, 0, expect.any(Number))
+  })
+  it('does not choke a future scheduled hit', () => {
+    const ctx = makeCtx()
+    const inst = kitInstrument({ slots: { 36: { voice: 'bd', group: 1 }, 37: { voice: 'bd', group: 1 } } }, { ctx, output: ctx.createGain() })
+    inst.hit(36, 1, 5)
+    inst.hit(37, 1, 1)
+    expect(ctx.gains[1].gain.setTargetAtTime).not.toHaveBeenCalled()
+  })
+
+  it('disconnects per-hit nodes when a voice ends and stops sources on dispose', () => {
+    const ctx = makeCtx()
+    const inst = kitInstrument({ slots: { 36: { voice: 'bd', gate: true, perf: { pan: 0.5 } } } }, { ctx, output: ctx.createGain() })
+    inst.hit(36, 1, 0)
+    const osc = ctx.sources.find(s => s.detune)
+    inst.dispose()
+    expect(osc.stop).toHaveBeenCalledWith(expect.any(Number))
+    osc.onended()
+    expect(ctx.panners[0].disconnect).toHaveBeenCalled()
+    expect(ctx.gains[1].disconnect).toHaveBeenCalled()
+    const count = ctx.sources.length
+    inst.hit(36, 1, 0)
+    expect(ctx.sources).toHaveLength(count)
+  })
+  it('releases one instrument key without muting other held keys on that pad', () => {
+    const ctx = makeCtx()
+    const child = { noteOn: vi.fn(), noteOff: vi.fn(), dispose: vi.fn() }
+    const inst = kitInstrument({ slots: { 36: { voice: 'instrument', instrument: { type: 'palette' }, gate: true, group: 1 } } }, { ctx, output: ctx.createGain(), buildInstrument: () => child })
+    const a = inst.hit(36, 1, 0)
+    inst.hit(36, 1, 0, { pitchSt: 4 })
+    a.release(1)
+    expect(child.noteOff).toHaveBeenCalledWith(60, 1)
+    expect(ctx.gains[1].gain.setTargetAtTime).not.toHaveBeenCalled()
+  })
+  it('disconnects instrument routing nodes on rebuild and dispose', () => {
+    const ctx = makeCtx()
+    const slot = { voice: 'instrument', instrument: { type: 'palette' }, group: 1, perf: { pan: 0.5 } }
+    const inst = kitInstrument({ slots: { 36: slot } }, { ctx, output: ctx.createGain(), buildInstrument: () => ({ noteOn() {}, noteOff() {}, dispose() {} }) })
+    inst.hit(36, 1, 0)
+    slot.perf.pan = -0.5
+    inst.hit(36, 1, 1)
+    inst.dispose()
+    expect(ctx.panners[0].disconnect).toHaveBeenCalled()
+    expect(ctx.panners[1].disconnect).toHaveBeenCalled()
+  })
   it('gates on release but leaves one-shots playing, with pan applied', () => {
     const ctx = makeCtx()
     const slots = { 36: { voice: 'bd', perf: { pan: -0.7 }, gate: true }, 37: { voice: 'bd' } }

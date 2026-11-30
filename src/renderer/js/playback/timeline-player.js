@@ -68,7 +68,7 @@ export function instrumentFor(track, { palettes, ctx, output, rackHandles, kits,
       ? descriptorInstrumentFor(descriptor, { palettes, ctx, output: target, kits, packFor, sampleStoreFor, userSampleStoreFor })
       : null
     const inst = kitInstrument(kit, { ctx, output, sampleStore: userSampleStoreFor?.(ctx), buildInstrument, key: trackId ?? track.id })
-    if (Object.values(kit.slots).some(def => def?.voice === 'instrument')) packInstruments?.push(inst)   // its slot instruments end with playback
+    packInstruments?.push(inst)
     return (note, time, stopTime) => inst.hit(note.kitNote ?? note.pitch, note.velocity ?? 0.8, time, note.kitNote === undefined ? undefined : { pitchSt: note.pitchSt })?.release(stopTime)
   }
   if (instrument.type === 'fm1') {

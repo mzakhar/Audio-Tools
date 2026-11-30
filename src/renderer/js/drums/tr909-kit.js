@@ -198,7 +198,7 @@ function kick(ctx, output, params, event, t) {
   click.start(t, Math.random() * NOISE_DUR)
   osc.stop(t + decay + 0.05)
   click.stop(t + 0.03)
-  osc.onended = () => cleanup([osc, gain, drive, click, hp, clickGain])
+  osc.onended = () => { cleanup([osc, gain, drive, click, hp, clickGain]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([osc, click], gain, time) } }
 }
 
@@ -237,7 +237,7 @@ function snare(ctx, output, params, event, t) {
   noise.connect(hp); hp.connect(lp); lp.connect(noiseGain); noiseGain.connect(out)
   noise.start(t, Math.random() * NOISE_DUR)
   noise.stop(t + noiseDur + 0.05)
-  noise.onended = () => cleanup([...oscNodes, noise, hp, lp, noiseGain, out])
+  noise.onended = () => { cleanup([...oscNodes, noise, hp, lp, noiseGain, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([...oscNodes, noise], out, time) } }
 }
 
@@ -273,7 +273,7 @@ function tom(ctx, output, params, event, t, baseFreq) {
   noise.connect(bp); bp.connect(noiseGain); noiseGain.connect(out)
   noise.start(t, Math.random() * NOISE_DUR)
   noise.stop(t + 0.07)
-  oscNodes[0].onended = () => cleanup([...oscNodes, noise, bp, noiseGain, out])
+  oscNodes[0].onended = () => { cleanup([...oscNodes, noise, bp, noiseGain, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([...oscNodes, noise], out, time) } }
 }
 
@@ -307,7 +307,7 @@ function rim(ctx, output, params, event, t) {
   noise.connect(noiseGain); noiseGain.connect(bp)
   noise.start(t, Math.random() * NOISE_DUR)
   noise.stop(t + 0.03)
-  oscNodes[0].onended = () => cleanup([...oscNodes, noise, noiseGain, bp, out])
+  oscNodes[0].onended = () => { cleanup([...oscNodes, noise, noiseGain, bp, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop([...oscNodes, noise], out, time) } }
 }
 
@@ -339,7 +339,7 @@ function clap(ctx, output, params, event, t) {
     noise.stop(t + offset + dur + 0.04)
     nodes.push(noise, gain)
   })
-  nodes[0].onended = () => cleanup([...nodes, hp, bp, out])
+  nodes[nodes.length - 2].onended = () => { cleanup([...nodes, hp, bp, out]); event.onended?.() }
   return { stop(time = ctx.currentTime) { voiceStop(nodes, out, time) } }
 }
 
@@ -385,7 +385,7 @@ function metallic(ctx, output, params, event, t, kind) {
   src.start(t)
   src.stop(t + decay + 0.05)
   const handle = { stop(time = ctx.currentTime) { voiceStop([src], gain, time, 0.008) } }
-  src.onended = () => cleanup([src, hp, lp, ...extra, gain])
+  src.onended = () => { cleanup([src, hp, lp, ...extra, gain]); event.onended?.() }
   if (!event.kitManaged && kind === 'ch' && activeOpenHat) activeOpenHat.stop(t)
   if (!event.kitManaged && kind === 'oh') activeOpenHat = handle
   return handle

@@ -346,7 +346,7 @@ export class PadsView {
       const note = this._noteOf(i)
       const slot = this._slotOf(this.keys ? this.selectedNote() : note)
       const voice = slot?.voice ?? ''
-      let name = this.keys ? noteName((slot?.voice === 'instrument' ? Math.round((slot.note ?? 60) + (slot.perf?.tuneSt ?? 0)) : 60) + i) : slotLabel(slot)
+      let name = this.keys ? noteName(Math.round((slot?.voice === 'instrument' ? (slot.note ?? 60) : 60) + (slot?.voice === 'instrument' || slot?.voice === 'sample' ? (slot.perf?.tuneSt ?? 0) : 0)) + i) : slotLabel(slot)
       if (this.overlay) {
         const m = this.overlayMenu
         name = m === 'MUTE' ? name
@@ -359,7 +359,7 @@ export class PadsView {
       el.toggleAttribute('data-empty', !slot)
       el.toggleAttribute('data-muted', p.muted.includes(note))
       el.querySelector('.pads-pad-name').textContent = !slot && !this.overlay ? 'empty' : name
-      el.setAttribute('aria-label', `Pad ${i + 1}${slot ? ` ${slotLabel(slot)}` : ' empty'}${p.muted.includes(note) ? ' muted' : ''}`)
+      el.setAttribute('aria-label', `Pad ${i + 1}${slot ? ` ${this.keys ? name : slotLabel(slot)}` : ' empty'}${p.muted.includes(note) ? ' muted' : ''}`)
     })
     this._sig = this._viewSig()
     this._syncSelected()

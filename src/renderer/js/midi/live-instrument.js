@@ -72,7 +72,7 @@ export function instrumentFor(instrument, { palettes, ctx, output, racks, kits, 
       if (handle || unusable) return
       // ponytail: live rack mount is independent of TimelinePlayer's, so a rack
       // played live during transport is mounted twice. Share handles if CPU bites.
-      handle = mountRack(rack)
+      handle = mountRack(rack, output)
       moduleId = [...handle.mods].find(([, entry]) => entry.def?.type === 'midi-in')?.[0]
       if (!moduleId) { RackEngine.unmount(handle); handle = null; unusable = true; return }
       // A wheel deflected before the first note still has to be heard on it.

@@ -466,3 +466,7 @@ so a selection made very close to the wrap can leave an outgoing hit audible.
 # Pattern review follow-up
 
 Pads playback and display use the active kit pattern's length; the saved Bars setting is the default when no pattern exists. Sequencer length edits no longer change another track's Pads default. Arrange copies exclude notes outside the pattern and account for looping audio clips. A deleted queued pattern leaves the running loop phase intact, and deleting the selected clip clears its selection.
+
+F1 review: Arrange takes retain KEYS slot and pitch offsets; kit voice releases and routing nodes are cleaned up when playback ends.
+
+Grouped instrument hits use independent routes, so a retrigger cannot reopen a choked release tail. Per-hit instances are freed once choked, 10 s after release, or 60 s after the hit.

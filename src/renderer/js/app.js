@@ -501,8 +501,8 @@ function instrumentDeps({ output, trackId } = {}) {
     fm1Sessions: fm1Sessions(),
     trackId,
     currentInstrument: trackId ? () => _hot.byId.get(trackId)?.instrument : undefined,
-    mountRack: rack => RackEngine.mount(ctx, rack, {
-      output: out,
+    mountRack: (rack, target = out) => RackEngine.mount(ctx, rack, {
+      output: target,
       getBuffer: fileKey => AudioStore.getBufferOrLoad?.(fileKey) ?? null,
       onParam: (target, value) => {
         const [channelId, param] = target.split('.')
@@ -2713,7 +2713,9 @@ function initMidi() {
       if (!track) continue
       // Arrange MIDI take: what this track is told to play, at the time it is told to play it.
       if (_take && (detail.kind === 'note-on' || detail.kind === 'note-off')) {
-        _take.note({ trackId, pitch: detail.pitch, velocity: detail.velocity, on: detail.kind === 'note-on', time, source: `${detail.source ?? detail.device ?? 'keys'}:${detail.channel}` })
+        const mapped = _currentMode === 'pads' && trackId === padsTrackIdNow() && _padsView?.keys && detail.pitch >= 36 + 16 * _padsView.bank && detail.pitch < 52 + 16 * _padsView.bank
+          ? keyboardPad(_padsView.selectedNote(), detail.pitch - 36 - 16 * _padsView.bank) : null
+        _take.note({ trackId, pitch: detail.pitch, velocity: detail.velocity, on: detail.kind === 'note-on', time, source: `${detail.source ?? detail.device ?? 'keys'}:${detail.channel}`, ...(mapped ? { kitNote: mapped.note, pitchSt: mapped.tuneSt } : {}) })
       }
       const entry = liveEntryFor(track)
       if (!entry) continue
@@ -2737,7 +2739,10 @@ function initMidi() {
               _padsKeyVoices.get(key)?.push(voice)
               padsNoteOn(trackId, { ...shaped.detail, pitch: detail.pitch, kitNote: mapped.note, pitchSt: mapped.tuneSt }, time, detail.pitch)
             } else {
-              entry.inst.noteOn(shaped.detail.pitch, shaped.detail.velocity, time, shaped.override)
+              const voice = entry.inst.noteOn(shaped.detail.pitch, shaped.detail.velocity, time, shaped.override)
+              const key = `${trackId}:${detail.pitch}`
+              if (detail.source !== 'repeat') _padsKeyVoices.set(key, [])
+              _padsKeyVoices.get(key)?.push(voice)
               padsNoteOn(trackId, shaped.detail, time, detail.pitch)
             }
           } else entry.inst.noteOn(detail.pitch, detail.velocity, time)

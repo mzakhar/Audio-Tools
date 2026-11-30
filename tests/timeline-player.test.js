@@ -276,3 +276,12 @@ it('schedules kit gate release at note end and uses recorded keyboard offset', (
   expect(sources[0].playbackRate.value).toBe(2)
   expect(gains[0].gain.setTargetAtTime).toHaveBeenCalledWith(0, 1.5, expect.any(Number))
 })
+
+it('tracks ordinary kit voices for transport disposal', () => {
+  const ctx = {}
+  const packInstruments = []
+  const kits = { k: { slots: { 36: { voice: 'bd' } } } }
+  scheduledInstrumentFor({ id: 't', instrument: { type: 'kit', kitId: 'k' } }, { ctx, output: {}, kits, packInstruments })
+  expect(packInstruments).toHaveLength(1)
+  expect(packInstruments[0].dispose).toBeTypeOf('function')
+})

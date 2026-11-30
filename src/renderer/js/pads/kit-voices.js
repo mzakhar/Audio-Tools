@@ -35,7 +35,7 @@ function perform(params, o) {
 
 /** perfFor(note) -> the slot's current perf layer; lets a live instrument follow knob moves without being rebuilt (default: the layer the kit carried at build time). */
 /** One-shot region of a decoded buffer. Tune bends the rate, decayMul shortens the tail, level scales gain. */
-function playSample(ctx, target, def, vel01, t, perf, buffer) {
+function playSample(ctx, target, def, vel01, t, perf, buffer, onended) {
   const start = clamp(def.start ?? 0, 0, buffer.duration)
   const end = clamp(def.end ?? buffer.duration, start, buffer.duration)
   const rate = 2 ** (((perf?.tuneSt ?? 0) + (perf?.pitchSt ?? 0)) / 12)
@@ -53,6 +53,8 @@ function playSample(ctx, target, def, vel01, t, perf, buffer) {
   src.connect(gain)
   src.start(t, start, len * rate)
   src.stop(t + len + 0.01)
+  src.onended = () => { src.disconnect(); gain.disconnect(); onended() }
+  return { stop(time) { src.stop(time + 0.03) } }
 }
 
 const misses = new WeakMap()
@@ -74,6 +76,7 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildIns
   let active = []
   let disposed = false
   const slotInsts = new Map() // note → { sig, inst } for instrument slots, built on first hit
+  const isolated = new Set()
 
   function slotInstrument(note, def) {
     if (disposed || !buildInstrument || !def.instrument || def.instrument.type === 'kit') return null   // no kit in a kit
@@ -82,66 +85,90 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildIns
     const cached = slotInsts.get(note)
     if (cached?.sig === sig) return cached.inst
     try { cached?.inst?.dispose() } catch { /* already gone */ }
+    cached?.nodes.forEach(node => node.disconnect())
     let inst = null
     let target = output
-    if (pan && ctx.createStereoPanner) { target = ctx.createStereoPanner(); target.pan.value = pan; target.connect(output) }
+    const nodes = []
+    if (pan && ctx.createStereoPanner) { target = ctx.createStereoPanner(); nodes.push(target); target.pan.value = pan; target.connect(output) }
     let gain = null
-    if (chokeGroup(def)) { gain = ctx.createGain(); gain.connect(target); target = gain }
+    if (chokeGroup(def)) { gain = ctx.createGain(); nodes.push(gain); gain.connect(target); target = gain }
     try { inst = buildInstrument(def.instrument, `${key}:pad${note}`, target) } catch { inst = null }
-    if (inst) slotInsts.set(note, { sig, inst, gain })
-    else slotInsts.delete(note)
+    if (inst) slotInsts.set(note, { sig, inst, gain, nodes })
+    else { nodes.forEach(node => node.disconnect()); slotInsts.delete(note) }
     return inst
   }
 
-  function stopVoice(voice, t) {
-    if ((voice.stopTime ?? Infinity) <= t) return
-    voice.stopTime = t
-    if (voice.gain) {
+  function stopVoice(voice, t, choke = false) {
+    if (voice.gain && (!voice.instrument || choke) && (voice.duckTime ?? Infinity) > t) {
+      voice.duckTime = t
       voice.gain.gain.cancelScheduledValues(t)
       voice.gain.gain.setTargetAtTime(0, t, CHOKE_TC)
     }
+    if ((voice.stopTime ?? Infinity) <= t) return
+    voice.stopTime = t
     voice.stop?.(t)
   }
 
   function hit(pitch, vel01, time = ctx.currentTime, override) {
     const def = kit.slots[pitch]
-    if (!def || !(vel01 > 0)) return
+    if (disposed || !def || !(vel01 > 0)) return
+    for (const entry of isolated) {
+      const v = entry.voice
+      // ponytail: free a per-hit instrument once choked, 10 s after release, or 60 s after the hit (a release longer than that is cut); use instrument completion callbacks if one ever exposes them.
+      if (Math.min((v.duckTime ?? Infinity) + CHOKE_TC * 20, (v.stopTime ?? Infinity) + 10, (v.time ?? 0) + 60) > ctx.currentTime) continue
+      try { entry.inst.dispose() } catch { /* already gone */ }
+      entry.nodes.forEach(node => node.disconnect())
+      isolated.delete(entry)
+      active = active.filter(v => v !== entry.voice)
+    }
     const t = Math.max(time, ctx.currentTime)
     const group = chokeGroup(def)
-    active = active.filter(v => (v.stopTime ?? Infinity) > t && (v.endTime ?? Infinity) > t)
-    for (const voice of chokeTargets(active, pitch, group)) stopVoice(voice, t)
+    active = active.filter(v => (v.endTime ?? Infinity) > ctx.currentTime)
+    for (const voice of chokeTargets(active.filter(v => v.time <= t), pitch, group)) stopVoice(voice, t, true)
     const perf = combine(perfFor ? perfFor(pitch) : def.perf, override)
     const voice = { pitch, group, time: t, gate: def.gate === true }
     if (def.voice === 'instrument') {
-      const inst = slotInstrument(pitch, def)
-      if (!inst) return
-      voice.gain = slotInsts.get(pitch)?.gain
-      if (voice.gain) { voice.gain.gain.cancelScheduledValues(t); voice.gain.gain.setValueAtTime(1, t) }
+      voice.instrument = true
       const note = clamp(Math.round((def.note ?? 60) + (perf?.tuneSt ?? 0) + (perf?.pitchSt ?? 0)), 0, 127)
       const velocity = Math.round(clamp(vel01 * (perf?.level ?? 1), 0, 1) * 127)
       if (!velocity) return
+      let inst
+      if (group) {
+        if (!buildInstrument || !def.instrument || def.instrument.type === 'kit') return
+        const nodes = []
+        let target = output
+        const pan = clamp(perf?.pan ?? 0, -1, 1)
+        if (pan && ctx.createStereoPanner) { target = ctx.createStereoPanner(); nodes.push(target); target.pan.value = pan; target.connect(output) }
+        voice.gain = ctx.createGain(); nodes.push(voice.gain); voice.gain.connect(target)
+        try { inst = buildInstrument(def.instrument, `${key}:pad${pitch}`, voice.gain) } catch { inst = null }
+        if (!inst) { nodes.forEach(node => node.disconnect()); return }
+        isolated.add({ inst, nodes, voice })
+      } else inst = slotInstrument(pitch, def)
+      if (!inst) return
       inst.noteOn(note, velocity, t)
       voice.stop = at => inst.noteOff(note, at)
-      if (!voice.gate) { inst.noteOff(note, t + INSTRUMENT_GATE); voice.endTime = t + INSTRUMENT_GATE + 10 }
+      if (!voice.gate) { inst.noteOff(note, t + INSTRUMENT_GATE); if (!group) voice.endTime = t + INSTRUMENT_GATE + 10 }
     } else {
       if (def.voice !== 'sample' && !VOICE_IDS.has(def.voice)) return
+      const buffer = def.voice === 'sample' ? sampleStore?.peek(def.sampleId) : null
+      if (def.voice === 'sample' && !buffer) {
+        if (sampleStore && !missesOf(sampleStore).has(def.sampleId)) sampleStore.get(def.sampleId).catch(() => missesOf(sampleStore).add(def.sampleId))
+        return
+      }
       let target = output
+      const nodes = []
+      const ended = () => { nodes.forEach(node => node.disconnect()); active = active.filter(v => v !== voice) }
       const pan = clamp(perf?.pan ?? 0, -1, 1)
-      if (pan && ctx.createStereoPanner) { const node = ctx.createStereoPanner(); node.pan.value = pan; node.connect(target); target = node }
-      if (group || voice.gate) { voice.gain = ctx.createGain(); voice.gain.connect(target); target = voice.gain }
+      if (pan && ctx.createStereoPanner) { const node = ctx.createStereoPanner(); nodes.push(node); node.pan.value = pan; node.connect(target); target = node }
+      if (group || voice.gate) { voice.gain = ctx.createGain(); nodes.push(voice.gain); voice.gain.connect(target); target = voice.gain }
       if (def.voice === 'sample') {
-        const buffer = sampleStore?.peek(def.sampleId)
         if (buffer) {
-          playSample(ctx, target, def, vel01, t, perf, buffer)
+          voice.stop = playSample(ctx, target, def, vel01, t, perf, buffer, ended).stop
           voice.endTime = t + buffer.duration / (2 ** (((perf?.tuneSt ?? 0) + (perf?.pitchSt ?? 0)) / 12)) + 0.1
-        }
-        else {
-          if (sampleStore && !missesOf(sampleStore).has(def.sampleId)) sampleStore.get(def.sampleId).catch(() => missesOf(sampleStore).add(def.sampleId))
-          return
         }
       } else {
         const { params, accent } = velocityTimbre(vel01, perform(slotParams(def), perf))
-        createTr909Voice(ctx, target, def.voice, { [def.voice]: params }, { velocity: vel01, accent, kitManaged: true, pitchSt: perf?.pitchSt ?? 0 }, t)
+        voice.stop = createTr909Voice(ctx, target, def.voice, { [def.voice]: params }, { velocity: vel01, accent, kitManaged: true, pitchSt: perf?.pitchSt ?? 0, onended: ended }, t).stop
         voice.endTime = t + 5
       }
     }
@@ -174,8 +201,10 @@ export function kitInstrument(kit, { ctx, output, perfFor, sampleStore, buildIns
       disposed = true
       for (const voice of active) stopVoice(voice, ctx.currentTime)
       active = []
-      for (const { inst } of slotInsts.values()) { try { inst?.dispose() } catch { /* already gone */ } }
+      for (const { inst, nodes } of slotInsts.values()) { try { inst?.dispose() } catch { /* already gone */ } nodes.forEach(node => node.disconnect()) }
       slotInsts.clear()
+      for (const { inst, nodes } of isolated) { try { inst?.dispose() } catch { /* already gone */ } nodes.forEach(node => node.disconnect()) }
+      isolated.clear()
     }
   }
 }
