@@ -1,0 +1,174 @@
+# Agent MCP — let coding agents make sounds and drive the project
+
+A coding agent (Claude Code, Codex, anything that speaks MCP) gets a toolbox
+for sample work and for the open Synth project: render stems one instrument at
+a time, chop and flip samples, pitch and filter them, saturate, pull drum hits
+out of a loop, key-match, write sequencer lines, and chain patterns into an
+arrangement.
+
+## Prior art: Mozart's MCP
+
+Mozart AI ships a hosted MCP (`https://api.mozartai.com/mcp`, OAuth). Worth
+copying:
+
+| Mozart | What we take |
+|---|---|
+| Library model: everything lands in a per-session project, referenced by id | Everything lands in one **workspace folder**; tools take and return workspace-relative paths |
+| `separate_stems`, `create_stem` (solo loop of one instrument) | `render_stems` renders each track of the live project on its own |
+| `audio_to_midi` | `sample_extract_drums` returns the drum hits *and* a kit pattern |
+| Jobs + `get_job` polling, idempotency keys | Not needed: everything here runs locally in seconds and returns synchronously |
+| `estimate_cost`, daily caps | Not needed: no credits, no network |
+| `get_waveform` | `sample_analyze` returns peaks, onsets, bpm, key |
+
+What we do *not* copy: generative audio from a prompt. Synth's sources are its
+own instruments (palettes, racks, packs, kits) and the samples the agent brings.
+
+## Shape
+
+```
+agent ──stdio MCP──▶ src/mcp/server.js  (plain Node, no Electron)
+                       │
+                       ├─ sample tools ──▶ src/shared/sample-lab/*  (pure PCM DSP, WAV in/out)
+                       │                    files live in the workspace folder
+                       │
+                       └─ project tools ─HTTP 127.0.0.1 + bearer token─▶ Electron main
+                                              (src/main/agent-bridge.js)
+                                                   │ webContents.send / ipcMain reply
+                                                   ▼
+                                          renderer agent-bridge handler
+                                          (ProjectStore, TimelinePlayer.bounce)
+```
+
+Two tiers on purpose:
+
+- **Sample tools run headless.** They need no running app, no Web Audio. Pure
+  functions over `Float32Array` channels, testable in vitest, usable from CI.
+- **Project tools need the running Electron app.** Synth voices are Web Audio
+  graphs; only the renderer can render them (`OfflineAudioContext`). The bridge
+  is a thin relay; logic that can be pure (step strings, arrangement layout)
+  lives in `src/shared/agent/` and runs in the MCP process.
+
+The web/LAN build has no bridge. Sample tools still work against any folder.
+
+## Running it
+
+```sh
+node src/mcp/server.js --workspace E:/Music/synth-workspace
+claude mcp add synth -- node E:/Projects/Synth/src/mcp/server.js --workspace E:/Music/synth-workspace
+```
+
+`--workspace` (or `SYNTH_MCP_WORKSPACE`) defaults to `./synth-workspace`.
+Inputs may be any readable path (the agent already has the filesystem);
+**outputs are always written inside the workspace**, and a path that escapes it
+is refused.
+
+## Sample tools (headless)
+
+All take `path` (input WAV) and write a new file (`out`, default derived name);
+input is never overwritten. WAV in: PCM 8/16/24/32-bit and float32, any rate,
+mono/stereo. WAV out: 16-bit or float32 (`bits`), input rate.
+
+| Tool | Does |
+|---|---|
+| `sample_list` | WAVs in the workspace (path, seconds, rate, channels) |
+| `sample_analyze` | duration, peak/RMS dB, onsets (sec), bpm estimate, key estimate (+ confidence), 64-column peaks |
+| `sample_process` | ordered chain of ops (below), one output file |
+| `sample_slice` | cut into slices: `mode: onsets` (transients), `grid` (every N beats at `bpm`), `equal` (N parts). Zero-crossing snapped. Writes `name_01.wav…`, returns slice list |
+| `sample_flip` | rebuild a loop from slices: `order` like `[0,3,2,2,"r5",7]` (`rN` = reversed, `null` = silence), each slot `stepBeats` long at `bpm`, optional per-slot `pitch` semitones |
+| `sample_extract_drums` | onset hits classified kick/snare/hat/other by spectrum; writes one-shots per class (best hit, plus all with `all: true`) and returns a 16th-grid pattern per class at the detected or given bpm |
+| `sample_key_match` | detect key, shift to `targetKey` (nearest direction, ±6 st), tempo preserved |
+| `sample_tempo_match` | stretch to `targetBpm` from detected/given `bpm`, pitch preserved |
+
+`sample_process` ops (`{op, ...}`):
+
+| op | params |
+|---|---|
+| `trim` | `start`, `end` sec |
+| `reverse` | — |
+| `gain` | `db` |
+| `normalize` | `peakDb` (default −1) |
+| `fade` | `in`, `out` sec |
+| `pitch` | `semitones`, `mode: 'varispeed' \| 'preserve'` (varispeed changes length, like a sampler; preserve keeps length) |
+| `stretch` | `ratio` (>1 longer), pitch preserved |
+| `lowpass` / `highpass` / `bandpass` | `hz`, `q` (biquad, RBJ), `slope: 12\|24` |
+| `lowend` / `highend` | shortcuts: lowpass 200 Hz / highpass 2 kHz, `hz` overridable |
+| `saturate` | `drive` dB, `mode: tanh \| hard \| fold`, `mix` 0..1, output gain-compensated |
+| `bitcrush` | `bits`, `downsample` |
+| `mono` | — |
+| `loop` | `times` |
+
+Honest limits: drum extraction is transient classification, not ML source
+separation — hits that overlap other material carry bleed (each class gets a
+matching filter to reduce it). Key detection is a Krumhansl chroma correlation;
+on drums or noise it returns low confidence, and the tool says so.
+
+## Project tools (live app)
+
+Electron main starts the bridge on `127.0.0.1`, random port, and writes
+`{port, token}` to `<userData>/agent-bridge.json` (mode 0600 where the OS
+honours it). The MCP server reads that file per call. Every request needs
+`Authorization: Bearer <token>`; `Host` must be `127.0.0.1:<port>` (stops DNS
+rebinding); body ≤ 64 MB. No CORS headers are ever sent. If the app is not
+running the tool returns "Synth is not running" as a tool error.
+
+Each mutating call is **one `dispatchBatch`**, so one Ctrl+Z undoes what the
+agent did.
+
+| Tool | Does |
+|---|---|
+| `project_state` | bpm, time signature, tracks (id, name, type, instrument, clips, patterns), kits (slots), via `buildDigest` |
+| `project_apply_plan` | the DAW-assistant plan vocabulary (`specs/daw-assistant.md`), validated by `validatePlan`, applied by `applyPlan` |
+| `project_set_bpm` | tempo |
+| `track_add` | MIDI track with an instrument (`palette`, `kit`, `pack`, `rack`), or audio track |
+| `pattern_write` | write a looping pattern on a track: `steps` strings per row (`"x...x...X..x...."`, `X` accent, `x` hit, `.` rest, `-` tie) keyed by kit pad / note name, or raw `notes`. Creates the pattern or replaces its notes; `bars`, `resolution` |
+| `arrange` | chain patterns into the timeline: `sections: [{bars, patterns: {trackId: patternName}}]` lays arrangement copies bar by bar; `clear: true` empties non-loop MIDI clips first |
+| `sample_to_track` | put a workspace WAV on an audio track as a clip at `bar` |
+| `sample_to_pads` | load workspace WAVs onto kit pads (`note` → file), e.g. straight from `sample_extract_drums` |
+| `render_stems` | bounce each track (or `trackIds`) alone to `stems/<track>.wav` in the workspace; `bars` or to the last clip end |
+| `render_mix` | bounce the whole arrangement to the workspace |
+
+Stems use `TimelinePlayer.bounce` with the track list filtered to one track, so
+they inherit its limits: no mixer volume/pan, no insert effects or sends, FM-1
+tracks refused. Loop patterns are not heard until `arrange` places copies.
+
+## Workflow the agent is meant to do
+
+1. `project_state` — see what's there.
+2. `track_add` a kit track, `pattern_write` a beat, `pattern_write` a bass line on
+   a palette track.
+3. `arrange` intro/verse/drop from those patterns.
+4. `render_stems` — one WAV per instrument.
+5. `sample_slice` the bass stem on the beat, `sample_flip` it, `sample_process`
+   `pitch −12` + `lowend` + `saturate`, `sample_to_track` it back.
+6. Bring an outside loop: `sample_analyze`, `sample_tempo_match`,
+   `sample_key_match`, `sample_extract_drums`, `sample_to_pads`.
+
+## Files
+
+```
+src/shared/sample-lab/wav.js        decode/encode WAV (pure)
+src/shared/sample-lab/dsp.js        ops: reverse, gain, fades, biquads, saturate, crush, resample, WSOLA stretch, pitch
+src/shared/sample-lab/analyze.js    fft, onsets (reuses pads/slicer.js), bpm, chroma key, drum classify
+src/shared/sample-lab/chop.js       slice regions, flip assembly
+src/shared/agent/patterns.js        step strings → notes, arrangement layout (pure)
+src/mcp/server.js                   stdio JSON-RPC MCP (no SDK: newline-delimited JSON-RPC 2.0)
+src/mcp/sample-tools.js             sample tool table
+src/mcp/project-tools.js            project tool table + bridge client
+src/main/agent-bridge.js            127.0.0.1 HTTP relay → renderer
+src/renderer/js/agent/bridge-handler.js   renderer methods over ProjectStore / bounce
+```
+
+No new npm dependency. The MCP protocol surface used (initialize, tools/list,
+tools/call, ping) is small enough to own; the SDK would add zod and transport
+layers for nothing we use.
+
+## Phases
+
+| Phase | Scope | State |
+|---|---|---|
+| 0 | spec, MCP core, workspace path guard | shipped |
+| 1 | sample-lab DSP + headless sample tools + tests | shipped |
+| 2 | Electron bridge + project tools + tests | shipped |
+| 3 | transport (play/stop/loop region) over the bridge | deferred — render covers the agent's need to hear results |
+| 4 | per-stem mixer/FX in bounce | deferred — needs bounce to build the mixer graph offline |
+| 5 | ML stem separation (Demucs-class) | deferred — needs a model runtime; out of the no-dependency budget |
