@@ -42,10 +42,17 @@ export function createPatternControls(container, { getTrack, beatsPerBar, defaul
   function refresh() {
     const track = getTrack(), patterns = listPatterns(track), selected = activePattern(track)
     if (pendingTrackId !== track?.id || selected?.id === pendingId || !patterns.some(p => p.id === pendingId)) pendingId = null
-    picker.replaceChildren(...patterns.map(pattern => {
-      const option = document.createElement('option'); option.value = pattern.id; option.textContent = pattern.name || 'Pattern'; return option
-    }))
-    if (pendingId || selected) picker.value = pendingId ?? selected.id
+    if (patterns.length) {
+      picker.replaceChildren(...patterns.map(pattern => {
+        const option = document.createElement('option'); option.value = pattern.id; option.textContent = pattern.name || 'Pattern'; return option
+      }))
+      if (pendingId || selected) picker.value = pendingId ?? selected.id
+    } else {
+      const empty = document.createElement('option')
+      empty.value = ''
+      empty.textContent = '(no pattern)'
+      picker.replaceChildren(empty)
+    }
     picker.title = pendingId ? 'Queued for the next loop' : 'Choose a pattern; changes at the next loop'
     picker.disabled = !patterns.length
     for (const button of container.querySelectorAll('[data-action]')) button.disabled = !track || (button.dataset.action !== 'new' && !selected)

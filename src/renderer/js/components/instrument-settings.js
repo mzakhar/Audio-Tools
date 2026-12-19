@@ -219,17 +219,35 @@ export class InstrumentSettings {
 
     const desc = registry?.byId?.(instrument.pluginId)
     const params = desc?.parameters || []
-    for (const p of params.slice(0, 16)) {
-      const slider = document.createElement('input')
-      slider.type = 'range'
-      slider.min = p.min
-      slider.max = p.max
-      slider.step = p.step
-      slider.value = instrument.params?.[p.id] ?? p.defaultValue
-      slider.oninput = () => {
-        this.deps.store.dispatch(SetInstrumentParam(track.id, p.id, parseFloat(slider.value)))
+    if (params.length) {
+      const grid = document.createElement('div')
+      grid.className = 'pm-params-grid'
+      for (const p of params.slice(0, 16)) {
+        const row = document.createElement('label')
+        row.className = 'pm-param-row'
+        const lbl = document.createElement('span')
+        lbl.className = 'pm-param-label'
+        lbl.textContent = p.label || p.name || p.id
+        const slider = document.createElement('input')
+        slider.type = 'range'
+        slider.min = p.min
+        slider.max = p.max
+        slider.step = p.step
+        const val = instrument.params?.[p.id] ?? p.defaultValue
+        slider.value = val
+        const readout = document.createElement('span')
+        readout.className = 'pm-param-val'
+        const fmt = v => `${Number(v).toFixed(p.step < 0.05 ? 2 : 1)}${p.unit ? ' ' + p.unit : ''}`
+        readout.textContent = fmt(val)
+        slider.oninput = () => {
+          const next = parseFloat(slider.value)
+          readout.textContent = fmt(next)
+          this.deps.store.dispatch(SetInstrumentParam(track.id, p.id, next))
+        }
+        row.append(lbl, slider, readout)
+        grid.appendChild(row)
       }
-      this.bodyEl.append(field(p.label || p.name || p.id, slider))
+      this.bodyEl.append(grid)
     }
   }
 
@@ -428,16 +446,50 @@ export class InstrumentSettings {
     if (!channel) { this.bodyEl.append(note('This track has no mixer channel.')); return }
     const send = (param, value) => document.dispatchEvent(new CustomEvent('mixer-param', { detail: { channelId: channel.id, param, value } }))
 
+    const volVal = channel.volume ?? 1
+    const panVal = channel.pan ?? 0
+    const fmtPan = v => (Math.abs(v) < 0.02 ? 'C' : v < 0 ? `L${Math.round(-v * 100)}` : `R${Math.round(v * 100)}`)
+
+    const grid = document.createElement('div')
+    grid.className = 'pm-params-grid'
+
+    const volRow = document.createElement('label')
+    volRow.className = 'pm-param-row'
+    const volLbl = document.createElement('span')
+    volLbl.className = 'pm-param-label'
+    volLbl.textContent = 'Level'
     const volume = document.createElement('input')
     volume.type = 'range'; volume.min = '0'; volume.max = '1.5'; volume.step = '0.01'
-    volume.value = String(channel.volume ?? 1)
-    volume.oninput = () => send('volume', Number(volume.value))
+    volume.value = String(volVal)
+    const volOut = document.createElement('span')
+    volOut.className = 'pm-param-val'
+    volOut.textContent = `${Math.round(volVal * 100)}%`
+    volume.oninput = () => {
+      const v = Number(volume.value)
+      volOut.textContent = `${Math.round(v * 100)}%`
+      send('volume', v)
+    }
+    volRow.append(volLbl, volume, volOut)
 
+    const panRow = document.createElement('label')
+    panRow.className = 'pm-param-row'
+    const panLbl = document.createElement('span')
+    panLbl.className = 'pm-param-label'
+    panLbl.textContent = 'Pan'
     const pan = document.createElement('input')
     pan.type = 'range'; pan.min = '-1'; pan.max = '1'; pan.step = '0.01'
-    pan.value = String(channel.pan ?? 0)
-    pan.oninput = () => send('pan', Number(pan.value))
+    pan.value = String(panVal)
+    const panOut = document.createElement('span')
+    panOut.className = 'pm-param-val'
+    panOut.textContent = fmtPan(panVal)
+    pan.oninput = () => {
+      const v = Number(pan.value)
+      panOut.textContent = fmtPan(v)
+      send('pan', v)
+    }
+    panRow.append(panLbl, pan, panOut)
 
-    this.bodyEl.append(note(`Mixer channel: ${channel.id}`), field('Level', volume), field('Pan', pan))
+    grid.append(volRow, panRow)
+    this.bodyEl.append(note(`Mixer channel: ${track.name || 'Track'}`), grid)
   }
 }

@@ -12,6 +12,8 @@ import base64
 import json
 import os
 import sys
+import threading
+import time
 import traceback
 
 # Preserve original stdout for JSON-RPC and redirect fd 1 -> stderr
@@ -238,11 +240,97 @@ def _handle_set_state(params):
     return {"params": _snapshot_params(plug)}
 
 
+def _ensure_editor_window_visible_win32(title, stop_event):
+    """
+    JUCE/pedalboard on Windows positions its editor client area at (0, 0),
+    which pushes the 31px title bar above the top of the screen (Top = -31).
+    Watch for our process's editor HWND, ensure standard caption/close chrome,
+    rename it from "Pedalboard" to the plugin name, and center it on screen.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception:
+        return
+
+    user32 = ctypes.windll.user32
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    GWL_STYLE = -16
+    WS_CAPTION = 0x00C00000
+    WS_SYSMENU = 0x00080000
+    WS_MINIMIZEBOX = 0x00020000
+    SWP_FRAMECHANGED = 0x0020
+    SWP_NOZORDER = 0x0004
+    SWP_SHOWWINDOW = 0x0040
+    SM_CXSCREEN = 0
+    SM_CYSCREEN = 1
+
+    my_pid = os.getpid()
+    adjusted = set()
+    deadline = time.monotonic() + 5.0
+
+    while not stop_event.is_set() and time.monotonic() < deadline:
+        found = []
+
+        def _enum_cb(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != my_pid:
+                return True
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+            w = rect.right - rect.left
+            h = rect.bottom - rect.top
+            if w > 50 and h > 50:
+                found.append((hwnd, rect, w, h))
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
+        for hwnd, rect, w, h in found:
+            if hwnd in adjusted:
+                continue
+            style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+            new_style = style | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+            if new_style != style:
+                user32.SetWindowLongW(hwnd, GWL_STYLE, new_style)
+            if title:
+                user32.SetWindowTextW(hwnd, str(title))
+            screen_w = user32.GetSystemMetrics(SM_CXSCREEN) or 1280
+            screen_h = user32.GetSystemMetrics(SM_CYSCREEN) or 800
+            x = max(40, (screen_w - w) // 2)
+            y = max(40, (screen_h - h) // 2)
+            user32.SetWindowPos(hwnd, 0, x, y, w, h, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_SHOWWINDOW)
+            adjusted.add(hwnd)
+        if adjusted:
+            return
+        time.sleep(0.05)
+
+
 def _handle_open_editor(params):
     plug = _INSTANCES.get(str(params["instanceId"]))
     if plug is None:
         raise KeyError(f"Unknown plugin instance: {params.get('instanceId')}")
-    plug.show_editor()
+    stop_event = threading.Event()
+    helper = None
+    if sys.platform == "win32":
+        title = getattr(plug, "name", None) or "VST3 Plugin"
+        helper = threading.Thread(
+            target=_ensure_editor_window_visible_win32,
+            args=(title, stop_event),
+            daemon=True,
+        )
+        helper.start()
+    try:
+        plug.show_editor()
+    finally:
+        stop_event.set()
+        if helper is not None:
+            helper.join(timeout=0.2)
     raw = bytes(plug.raw_state or b"")
     return {
         "stateBase64": base64.b64encode(raw).decode("ascii") if raw else None,
