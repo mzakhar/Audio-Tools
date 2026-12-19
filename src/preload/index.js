@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+contextBridge.exposeInMainWorld('agentBridge', {
+  onRequest: fn => {
+    const listener = (_event, message) => fn(message)
+    ipcRenderer.on('agentBridge:request', listener)
+    return () => ipcRenderer.removeListener('agentBridge:request', listener)
+  },
+  reply: message => ipcRenderer.send('agentBridge:reply', message)
+})
+
 contextBridge.exposeInMainWorld('electronFS', {
   readProject: (dirPath) => ipcRenderer.invoke('fs:readProject', dirPath),
   writeProject: (dirPath, json) => ipcRenderer.invoke('fs:writeProject', dirPath, json),

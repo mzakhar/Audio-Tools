@@ -104,12 +104,17 @@ on drums or noise it returns low confidence, and the tool says so.
 
 ## Project tools (live app)
 
-Electron main starts the bridge on `127.0.0.1`, random port, and writes
-`{port, token}` to `<userData>/agent-bridge.json` (mode 0600 where the OS
-honours it). The MCP server reads that file per call. Every request needs
-`Authorization: Bearer <token>`; `Host` must be `127.0.0.1:<port>` (stops DNS
-rebinding); body ≤ 64 MB. No CORS headers are ever sent. If the app is not
-running the tool returns "Synth is not running" as a tool error.
+Electron main starts the bridge on `127.0.0.1` with an ephemeral port. It
+writes `{port, token, pid}` to `<userData>/agent-bridge.json` with mode 0600
+where the OS honours it, and removes the file on quit. The MCP server reads it
+per call from the standard Electron `synth-daw` directory or the file named by
+`SYNTH_BRIDGE_FILE`. Launch with `SYNTH_AGENT_BRIDGE=0` to disable the bridge.
+
+The bridge accepts only JSON `POST /call` requests with
+`Authorization: Bearer <token>` and `Host: 127.0.0.1:<port>`. It rejects
+requests with an `Origin` header or a body over 64 MiB, sends no CORS headers,
+and waits up to 120 seconds for the renderer. If the app is stopped, the MCP
+tool returns "Synth is not running".
 
 Each mutating call is **one `dispatchBatch`**, so one Ctrl+Z undoes what the
 agent did.
@@ -130,6 +135,14 @@ agent did.
 Stems use `TimelinePlayer.bounce` with the track list filtered to one track, so
 they inherit its limits: no mixer volume/pan, no insert effects or sends, FM-1
 tracks refused. Loop patterns are not heard until `arrange` places copies.
+Stems share the same render length and report a reason for each skipped FM-1
+track. Without `bars`, the length runs to the last arrangement clip end, or
+one bar for an empty arrangement.
+
+Project tools accept track IDs and exact track names. A `sample_to_track` bar
+is one-based and defaults to 1. This tool needs an open project folder for
+`recordings/`. `sample_to_pads` stores samples in IndexedDB, so it works
+before the project has a folder.
 
 ## Workflow the agent is meant to do
 

@@ -55,7 +55,8 @@ import { RackView } from './components/rack-view.js'
 import { InstrumentBrowser } from './components/instrument-browser.js'
 import { InstrumentSettings } from './components/instrument-settings.js'
 import { LibraryDialog } from './components/library-dialog.js'
-import { AssistantDialog } from './components/assistant-dialog.js'
+import { AssistantDialog, applyPlan } from './components/assistant-dialog.js'
+import { createBridgeHandler } from './agent/bridge-handler.js'
 import ShortcutManager from './shortcuts.js'
 import { applyTheme, savedTheme, THEMES } from './theme.js'
 import { commandItems } from './ui/command-model.js'
@@ -3093,6 +3094,37 @@ function initShortcuts() {
 function initUndoRedo() { /* migrated to initShortcuts */ }
 
 // ─── Bootstrap ─────────────────────────────────────────────────────────────
+function initAgentBridge(bridge) {
+  if (!bridge) return
+  const handle = createBridgeHandler({
+    store: ProjectStore,
+    applyPlan: (plan, store) => applyPlan(plan, store, () => _packCatalog),
+    bounce: async options => {
+      const files = new Set(options.tracks.flatMap(track => track.clips.filter(clip => clip.type === 'audio' && clip.file).map(clip => clip.file)))
+      await Promise.all([...files].map(file => AudioStore.loadBuffer(file)))
+      return TimelinePlayer.bounce(options)
+    },
+    audioStore: AudioStore,
+    saveRecording: (...args) => FileAdapter.saveRecording(...args),
+    loadBuffer: file => AudioStore.loadBuffer(file),
+    getProjectDir: () => AudioStore.getProjectDir(),
+    userSamples: { put: putUserSample },
+    decodeAudio: bytes => AudioEngine.getContext().decodeAudioData(bytes),
+    makeId: kind => `${kind}-${newId()}`,
+    palettes: Palettes, packs: () => _packCatalog, packFor, sampleStoreFor
+  })
+  bridge.onRequest(async ({ id, method, params }) => {
+    try {
+      if (['renderStems', 'renderMix', 'importAudio', 'loadPads'].includes(method)) await ensureAudio()
+      const result = await handle(method, params)
+      if (method === 'loadPads') refreshPadLeds()
+      bridge.reply({ id, ok: true, result })
+    } catch (error) {
+      bridge.reply({ id, ok: false, error: error?.message ?? String(error) })
+    }
+  })
+}
+
 function boot() {
   applyTheme(savedTheme())
   Keyboard.render('keyboard')
@@ -3247,6 +3279,7 @@ function boot() {
     }
   })
   refreshHot()
+  initAgentBridge(window.agentBridge)
   refreshPackCatalog().catch(error => console.warn('Could not load instrument packs:', error))
 }
 
