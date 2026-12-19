@@ -60,13 +60,23 @@ claude mcp add synth -- node E:/Projects/Synth/src/mcp/server.js --workspace E:/
 `--workspace` (or `SYNTH_MCP_WORKSPACE`) defaults to `./synth-workspace`.
 Inputs may be any readable path (the agent already has the filesystem);
 **outputs are always written inside the workspace**, and a path that escapes it
-is refused.
+is refused. The server checks both the requested path and the real path of its
+nearest existing ancestor, including the output itself when it exists. This
+covers directory symlinks and junctions for samples, mixes, and stems. Sample
+tools also refuse to overwrite their source files or write to hard-linked files.
+
+Tool calls check top-level required arguments and reject unknown arguments for
+schemas with `additionalProperties: false`. These tool errors identify the
+argument and list the allowed keys.
 
 ## Sample tools (headless)
 
 All take `path` (input WAV) and write a new file (`out`, default derived name);
 input is never overwritten. WAV in: PCM 8/16/24/32-bit and float32, any rate,
 mono/stereo. WAV out: 16-bit or float32 (`bits`), input rate.
+The reader accepts overstated RIFF or data sizes, including `0xFFFFFFFF`
+streaming sizes, reads only the available complete frames, and tolerates a
+missing final pad byte. Both `fmt` and `data` chunks are required.
 
 | Tool | Does |
 |---|---|
@@ -100,21 +110,28 @@ mono/stereo. WAV out: 16-bit or float32 (`bits`), input rate.
 Honest limits: drum extraction is transient classification, not ML source
 separation — hits that overlap other material carry bleed (each class gets a
 matching filter to reduce it). Key detection is a Krumhansl chroma correlation;
-on drums or noise it returns low confidence, and the tool says so.
+it uses an 8192-point FFT, ignores bins below 80 Hz, and weights chroma peaks
+by the logarithm of their magnitude plus one. On drums or noise it returns
+low confidence, and the tool says so.
 
 ## Project tools (live app)
 
 Electron main starts the bridge on `127.0.0.1` with an ephemeral port. It
 writes `{port, token, pid}` to `<userData>/agent-bridge.json` with mode 0600
-where the OS honours it, and removes the file on quit. The MCP server reads it
-per call from the standard Electron `synth-daw` directory or the file named by
-`SYNTH_BRIDGE_FILE`. Launch with `SYNTH_AGENT_BRIDGE=0` to disable the bridge.
+where the OS honours it, and removes the file on quit. For each call, the MCP
+server picks the newest `agent-bridge.json` by modification time from the
+`synth-daw` and `Synth DAW` app data directories. `SYNTH_BRIDGE_FILE` overrides
+that search. The server checks that the recorded PID exists before sending the
+token and treats a permission-denied process probe as evidence it exists.
+Launch with `SYNTH_AGENT_BRIDGE=0` to disable the bridge.
 
 The bridge accepts only JSON `POST /call` requests with
 `Authorization: Bearer <token>` and `Host: 127.0.0.1:<port>`. It rejects
 requests with an `Origin` header or a body over 64 MiB, sends no CORS headers,
-and waits up to 120 seconds for the renderer. If the app is stopped, the MCP
-tool returns "Synth is not running".
+and waits up to 120 seconds for the renderer. A missing configuration, dead
+PID, or refused connection reports that Synth is not running. A 504 reports
+that the change may still have been applied and directs the caller to check
+`project_state` before retrying.
 
 Each mutating call is **one `dispatchBatch`**, so one Ctrl+Z undoes what the
 agent did.
@@ -125,8 +142,8 @@ agent did.
 | `project_apply_plan` | the DAW-assistant plan vocabulary (`specs/daw-assistant.md`), validated by `validatePlan`, applied by `applyPlan` |
 | `project_set_bpm` | tempo |
 | `track_add` | MIDI track with an instrument (`palette`, `kit`, `pack`, `rack`), or audio track |
-| `pattern_write` | write a looping pattern on a track: `steps` strings per row (`"x...x...X..x...."`, `X` accent, `x` hit, `.` rest, `-` tie) keyed by kit pad / note name, or raw `notes`. Creates the pattern or replaces its notes; `bars`, `resolution` |
-| `arrange` | chain patterns into the timeline: `sections: [{bars, patterns: {trackId: patternName}}]` lays arrangement copies bar by bar; `clear: true` empties non-loop MIDI clips first |
+| `pattern_write` | write a looping pattern on a track using `bars` and `resolution`: `steps` strings per row (`"x...x...X..x...."`, `X` accent, `x` hit, `.` rest, `-` tie) keyed by kit pad / note name, or raw `notes`. Drops notes starting outside the pattern and clips durations at its end. With `replace: false`, keeps existing notes and applies the same bounds to them when shortening the pattern |
+| `arrange` | chain patterns into the timeline: `sections: [{bars, patterns: {trackId: patternName}}]` lays arrangement copies bar by bar. By default it removes overlapping non-loop MIDI clips on each target track. `clear: true` wipes all non-loop MIDI clips on involved tracks |
 | `sample_to_track` | put a workspace WAV on an audio track as a clip at `bar` |
 | `sample_to_pads` | load workspace WAVs onto kit pads (`note` → file), e.g. straight from `sample_extract_drums` |
 | `render_stems` | bounce each track (or `trackIds`) alone to `stems/<track>.wav` in the workspace; `bars` or to the last clip end |
@@ -141,8 +158,11 @@ one bar for an empty arrangement.
 
 Project tools accept track IDs and exact track names. A `sample_to_track` bar
 is one-based and defaults to 1. This tool needs an open project folder for
-`recordings/`. `sample_to_pads` stores samples in IndexedDB, so it works
-before the project has a folder.
+`recordings/` and decodes the WAV before writing it. Sample names must be
+strings and are sanitized to `\w`, `.`, and `-`. The MCP tool derives the
+name from the input filename when omitted, and the renderer uses `agent-sample`
+when it receives no name or sanitization leaves it empty. `sample_to_pads`
+stores samples in IndexedDB, so it works before the project has a folder.
 
 ## Workflow the agent is meant to do
 

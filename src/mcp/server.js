@@ -1,19 +1,22 @@
-#!/usr/bin/env node
 // Synth agent MCP: newline-delimited JSON-RPC 2.0 over stdio. See specs/agent-mcp.md.
 // Tool shape: { name, description, inputSchema, run(args, ctx) -> any JSON }.
 import { createInterface } from 'node:readline'
-import { resolve, relative, isAbsolute, dirname } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { resolve, relative, isAbsolute, dirname, sep } from 'node:path'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { sampleTools } from './sample-tools.js'
 import { projectTools } from './project-tools.js'
 
 export const PROTOCOL_VERSION = '2025-06-18'
 
+function escapes(root, target) {
+  const r = relative(root, target)
+  return r === '..' || r.startsWith('..' + sep) || isAbsolute(r)
+}
+
 /** Workspace path guard: inputs may be anywhere, outputs must stay inside the workspace. */
 export function workspaceContext(workspace) {
   const root = resolve(workspace)
-  const inside = (p) => { const r = relative(root, p); return r === '' || (!r.startsWith('..') && !isAbsolute(r)) }
   return {
     workspace: root,
     resolveIn: (p) => {
@@ -23,7 +26,12 @@ export function workspaceContext(workspace) {
     resolveOut: (p) => {
       if (typeof p !== 'string' || !p) throw new Error('output path is required')
       const full = resolve(root, p)
-      if (!inside(full)) throw new Error(`output must stay inside the workspace: ${p}`)
+      const outside = `output must stay inside the workspace: ${p}`
+      if (escapes(root, full)) throw new Error(outside)
+      mkdirSync(root, { recursive: true })
+      let ancestor = full
+      while (!lstatSync(ancestor, { throwIfNoEntry: false })) ancestor = dirname(ancestor)
+      if (escapes(realpathSync(root), realpathSync(ancestor))) throw new Error(outside)
       mkdirSync(dirname(full), { recursive: true })
       return full
     },
@@ -54,7 +62,16 @@ export function createHandler(tools, ctx) {
         const tool = byName.get(params?.name)
         if (!tool) return fail(-32602, `unknown tool: ${params?.name}`)
         try {
-          const result = await tool.run(params.arguments ?? {}, ctx)
+          const args = params.arguments ?? {}
+          const { properties = {}, required = [], additionalProperties } = tool.inputSchema
+          const allowed = Object.keys(properties).join(', ') || '(none)'
+          if (additionalProperties === false) {
+            const unknown = Object.keys(args).find(key => !Object.hasOwn(properties, key))
+            if (unknown !== undefined) throw new Error(`Unknown argument "${unknown}". Allowed keys: ${allowed}`)
+          }
+          const missing = required.find(key => !Object.hasOwn(args, key))
+          if (missing !== undefined) throw new Error(`Missing required argument "${missing}". Allowed keys: ${allowed}`)
+          const result = await tool.run(args, ctx)
           return ok({ content: [{ type: 'text', text: JSON.stringify(result, null, 1) }], structuredContent: result })
         } catch (err) {
           return ok({ content: [{ type: 'text', text: String(err?.message ?? err) }], isError: true })

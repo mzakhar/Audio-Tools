@@ -103,9 +103,31 @@ describe('sample lab WAV', () => {
     expect(() => decodeWav(wav)).toThrow(/unsupported extensible subformat/)
   })
 
-  it('rejects truncated and unsupported WAVs clearly', () => {
+  it('accepts a missing final pad byte', () => {
+    const wav = pcmWav(24, [4194304])
+    expect(decodeWav(wav.subarray(0, -1)).channels[0]).toEqual(Float32Array.of(0.5))
+  })
+
+  it('reads only whole frames from truncated and streaming WAV data', () => {
+    const left = Float32Array.of(0.5, -0.5)
+    const right = Float32Array.of(0.25, -0.25)
+    const wav = encodeWav({ sampleRate: SR, channels: [left, right] })
+    const truncated = wav.subarray(0, -1)
+    const firstFrame = [left.subarray(0, 1), right.subarray(0, 1)]
+    expect(decodeWav(truncated).channels).toEqual(firstFrame)
+    const view = new DataView(wav.buffer)
+    view.setUint32(4, 0xFFFFFFFF, true)
+    view.setUint32(40, 0xFFFFFFFF, true)
+    expect(decodeWav(wav).channels).toEqual([left, right])
+    expect(decodeWav(truncated).channels).toEqual(firstFrame)
+  })
+
+  it('rejects missing chunks and unsupported WAV formats clearly', () => {
     const wav = pcmWav(24, [0])
-    expect(() => decodeWav(wav.subarray(0, -1))).toThrow(/RIFF size/)
+    expect(() => decodeWav(wav.subarray(0, 46))).toThrow(/missing fmt or data/)
+    const missingFormat = wav.slice()
+    missingFormat.set([74, 85, 78, 75], 22) // JUNK
+    expect(() => decodeWav(missingFormat)).toThrow(/missing fmt or data/)
     wav[30] = 6
     expect(() => decodeWav(wav)).toThrow(/unsupported format 6/)
   })
@@ -210,6 +232,14 @@ describe('sample lab analysis', () => {
     expect(detectKey(audio(scale)).key).toBe('C major')
     const random = noise(5)
     expect(detectKey(audio(Float32Array.from({ length: SR }, () => random()))).confidence).toBeLessThan(0.1)
+  })
+
+  it('finds a quiet major triad under a loud bass note in the same key', () => {
+    const tone = (note, amplitude) => sine(440 * 2 ** ((note - 69) / 12), 0.6, amplitude)
+    const [root, third, fifth] = [60, 64, 67].map(note => tone(note, 0.08))
+    const bass = tone(28, 0.75) // E1 under C major
+    const mixed = bass.map((value, i) => value + root[i] + third[i] + fifth[i])
+    expect(detectKey(audio(mixed)).key).toBe('C major')
   })
 
   it('shifts enharmonic and relative keys by the nearest interval', () => {

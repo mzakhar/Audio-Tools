@@ -4,6 +4,7 @@ import {
 } from '../store/ProjectStore.js'
 import { activePattern, arrangementCopy, listPatterns } from '../sequencer/patterns.js'
 import { DEFAULT_KIT_ID, kitFor, sampleSlot } from '../pads/kit.js'
+import { validateAudioFile } from '../utils/audio-file-validator.js'
 import { barLength, resolveTrack, rowNote } from '../../../shared/agent/patterns.js'
 import { buildDigest } from '../../../shared/daw-assistant/digest.js'
 
@@ -127,18 +128,25 @@ export function createBridgeHandler({
       if (name !== undefined && (typeof name !== 'string' || !name.trim())) throw new Error('Pattern name is required')
       const pattern = name === undefined ? activePattern(track) : listPatterns(track).find(clip => clip.name === name)
       name ??= pattern?.name ?? 'Pattern 1'
-      const written = notes.map(note => {
+      const written = notes.flatMap(note => {
         const { pitch, startBeat, duration: length, velocity = 0.8 } = note ?? {}
         if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127 ||
-            !Number.isFinite(startBeat) || startBeat < 0 || startBeat >= duration ||
+            !Number.isFinite(startBeat) ||
             !Number.isFinite(length) || length <= 0 || !Number.isFinite(velocity) || velocity < 0 || velocity > 1) {
           throw new Error('Invalid MIDI note. Check pitch, startBeat, duration, and velocity.')
         }
-        return { id: makeId('note'), pitch, startBeat, duration: length, velocity }
+        if (startBeat < 0 || startBeat >= duration) return []
+        return [{ id: makeId('note'), pitch, startBeat, duration: Math.min(length, duration - startBeat), velocity }]
       })
       const id = pattern?.id ?? makeId('clip')
+      let kept = replace ? [] : (pattern?.notes ?? [])
+      if (pattern && duration < pattern.duration) {
+        kept = kept.filter(note => note.startBeat >= 0 && note.startBeat < duration).map(note => ({
+          ...note, duration: Math.min(note.duration, duration - note.startBeat)
+        }))
+      }
       const commands = pattern ? [
-        SetMidiClipNotes(track.id, id, replace ? written : [...(pattern.notes ?? []), ...written])
+        SetMidiClipNotes(track.id, id, [...kept, ...written])
       ] : [AddClip(track.id, { id, type: 'midi', loop: true, name, startBeat: 0, duration, notes: written })]
       if (pattern && pattern.duration !== duration) commands.push(TrimClip(track.id, id, pattern.offset ?? 0, duration))
       commands.push(SetActivePattern(track.id, id))
@@ -157,8 +165,9 @@ export function createBridgeHandler({
         if (!pattern) throw new Error(`Unknown pattern "${patternName}" on track "${track.name}"`)
         if (!Number.isFinite(pattern.duration) || pattern.duration <= 0) throw new Error(`Pattern "${patternName}" has no duration`)
         if (!Number.isFinite(startBeat) || startBeat < 0) throw new Error('Invalid arrangement startBeat')
-        targetTracks.set(track.id, track)
         const duration = barLength(bars, beatsPerBar(state))
+        if (!targetTracks.has(track.id)) targetTracks.set(track.id, { track, ranges: [] })
+        targetTracks.get(track.id).ranges.push({ start: startBeat, end: startBeat + duration })
         for (let offset = 0; offset < duration; offset += pattern.duration) {
           const clip = arrangementCopy(null, pattern, beatsPerBar(state), makeId('clip'))
           clip.startBeat = startBeat + offset
@@ -170,23 +179,33 @@ export function createBridgeHandler({
           commands.push(AddClip(track.id, clip))
         }
       }
-      const removals = clear ? [...targetTracks.values()].flatMap(track => track.clips
-        .filter(clip => clip.type === 'midi' && !clip.loop).map(clip => RemoveClip(track.id, clip.id))) : []
+      const removals = [...targetTracks.values()].flatMap(({ track, ranges }) => track.clips
+        .filter(clip => clip.type === 'midi' && !clip.loop && (clear || ranges.some(({ start, end }) =>
+          clip.startBeat < end && start < clip.startBeat + clip.duration
+        ))).map(clip => RemoveClip(track.id, clip.id)))
       batch([...removals, ...commands], 'arrange patterns')
       return { clips }
     },
-    async importAudio({ track: ref, bar = 1, name = 'Sample', wavBase64: base64 }) {
+    async importAudio({ track: ref, bar = 1, name = 'agent-sample', wavBase64: base64 }) {
       const dir = getProjectDir()
       if (!dir) throw new Error('Open or save a project first')
       const state = store.getState()
       const target = ref == null ? null : trackOf(state, ref, 'audio')
       const startBeat = barLength(bar, beatsPerBar(state)) - beatsPerBar(state)
+      if (typeof name !== 'string') throw new Error('Sample name must be a string')
+      name = name.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'agent-sample'
       const filename = `${makeId('recording')}.wav`
       const file = `recordings/${filename}`
-      await saveRecording(dir, audioBytes(base64), filename)
-      if (getProjectDir() !== dir) throw new Error('The project folder changed during import')
-      const buffer = await loadBuffer(file)
+      const bytes = audioBytes(base64)
+      const header = new Uint8Array(bytes, 0, Math.min(12, bytes.byteLength))
+      const validation = validateAudioFile(filename, bytes.byteLength, header)
+      if (!validation.ok) throw new Error(validation.error)
+      const buffer = await decodeAudio(bytes.slice(0))
       if (!Number.isFinite(buffer?.duration) || buffer.duration <= 0) throw new Error('Could not decode the WAV')
+      if (getProjectDir() !== dir) throw new Error('The project folder changed during import')
+      await saveRecording(dir, bytes, filename)
+      if (getProjectDir() !== dir) throw new Error('The project folder changed during import')
+      await loadBuffer(file)
       if (getProjectDir() !== dir) throw new Error('The project folder changed during import')
       const current = store.getState()
       const created = target ? null : addTrack('audio', name)

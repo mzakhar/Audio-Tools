@@ -1,22 +1,32 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { layoutArrangement, resolveTrack, rowNote, stepsToNotes } from '../shared/agent/patterns.js'
 
 const NOT_RUNNING = 'Synth is not running (start the desktop app; the bridge is Electron-only)'
 
-function bridgePath() {
-  if (process.env.SYNTH_BRIDGE_FILE) return process.env.SYNTH_BRIDGE_FILE
+async function readBridgeConfig() {
+  if (process.env.SYNTH_BRIDGE_FILE) return readFile(process.env.SYNTH_BRIDGE_FILE, 'utf8')
   const home = homedir()
   const appData = process.platform === 'win32'
     ? process.env.APPDATA || join(home, 'AppData', 'Roaming')
     : process.platform === 'darwin'
       ? join(home, 'Library', 'Application Support')
       : process.env.XDG_CONFIG_HOME || join(home, '.config')
-  return join(appData, 'synth-daw', 'agent-bridge.json')
+  const candidates = await Promise.all(['synth-daw', 'Synth DAW'].map(async name => {
+    const path = join(appData, name, 'agent-bridge.json')
+    try { return { path, mtime: (await stat(path)).mtimeMs } }
+    catch (error) {
+      if (error?.code === 'ENOENT') return null
+      throw error
+    }
+  }))
+  const [newest] = candidates.filter(Boolean).sort((a, b) => b.mtime - a.mtime)
+  if (!newest) throw new Error(NOT_RUNNING)
+  return readFile(newest.path, 'utf8')
 }
 
-export function bridgeClient({ readConfig = () => readFile(bridgePath(), 'utf8'), fetch = globalThis.fetch } = {}) {
+export function bridgeClient({ readConfig = readBridgeConfig, fetch = globalThis.fetch } = {}) {
   return async (method, params = {}) => {
     let config
     try { config = await readConfig() }
@@ -25,9 +35,15 @@ export function bridgeClient({ readConfig = () => readFile(bridgePath(), 'utf8')
       throw error
     }
     if (typeof config === 'string' || Buffer.isBuffer(config)) config = JSON.parse(String(config))
-    const { port, token } = config ?? {}
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !token) {
+    const { port, token, pid } = config ?? {}
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !token ||
+        !Number.isInteger(pid) || pid < 1 || pid > 0x7FFFFFFF) {
       throw new Error('Invalid Synth bridge configuration')
+    }
+    try { process.kill(pid, 0) }
+    catch (error) {
+      if (error?.code === 'ESRCH') throw new Error(NOT_RUNNING)
+      if (error?.code !== 'EPERM') throw error
     }
     let response
     try {
@@ -40,6 +56,9 @@ export function bridgeClient({ readConfig = () => readFile(bridgePath(), 'utf8')
     } catch (error) {
       if (error?.code === 'ECONNREFUSED' || error?.cause?.code === 'ECONNREFUSED') throw new Error(NOT_RUNNING)
       throw error
+    }
+    if (response.status === 504) {
+      throw new Error('Synth did not answer within 120 s; the change may still have been applied — check project_state before retrying')
     }
     const body = await response.json()
     if (!response.ok || !body.ok) throw new Error(body.error || `Synth bridge returned HTTP ${response.status}`)
@@ -115,7 +134,7 @@ export function createProjectTools(call = bridgeClient()) {
         }
         return call('writePattern', { track, name, bars, notes, replace })
       }),
-    tool('arrange', 'Place sections of patterns on the timeline, optionally clearing current MIDI arrangement clips on those tracks.',
+    tool('arrange', 'Place sections of patterns on the timeline. By default, replace overlapping non-loop MIDI clips. With clear: true, wipe all non-loop MIDI clips on the involved tracks.',
       object({
         sections: array(object({ bars, patterns: { type: 'object', additionalProperties: string } }, ['bars', 'patterns'])),
         clear: { type: 'boolean', default: false }

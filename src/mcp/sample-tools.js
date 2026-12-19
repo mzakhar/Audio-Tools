@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
 import { decodeWav, encodeWav } from '../shared/sample-lab/wav.js'
 import { applyOps, biquad, pitch, stretch } from '../shared/sample-lab/dsp.js'
 import { detectBpm, detectKey, detectOnsets, extractDrums, keyShift, levels, peaks } from '../shared/sample-lab/analyze.js'
@@ -21,39 +21,20 @@ function readAudio(path, ctx) {
   return { full, identity: statSync(full, { bigint: true }), audio: decodeWav(readFileSync(full)) }
 }
 
-function inside(root, full) {
-  const delta = relative(root, full)
-  return delta !== '..' && !delta.startsWith(`..${sep}`) && !isAbsolute(delta)
-}
-
 function checkedOutput(path, ctx, sources) {
-  if (typeof path !== 'string' || !path) throw new Error('output path is required')
-  const full = resolve(ctx.workspace, path)
-  const refuse = () => { throw new Error(`output must stay inside the workspace: ${path}`) }
-  if (!inside(ctx.workspace, full)) refuse()
-  const root = realpathSync(ctx.workspace)
-  let exists = true
-  for (let ancestor = full; ; ancestor = dirname(ancestor)) {
-    // Check the nearest existing ancestor before resolveOut creates directories.
-    if (lstatSync(ancestor, { throwIfNoEntry: false })) {
-      if (!inside(root, realpathSync(ancestor))) refuse()
-      break
-    }
-    exists = false
-  }
-  if (exists) {
-    const output = statSync(full, { bigint: true })
+  const full = ctx.resolveOut(path)
+  const output = statSync(full, { bigint: true, throwIfNoEntry: false })
+  if (output) {
     if (sources.some(({ identity }) => output.dev === identity.dev && output.ino === identity.ino)) {
       throw new Error(`output would overwrite the input: ${path}`)
     }
     if (!output.isFile() || output.nlink > 1n) throw new Error(`output must be a regular WAV file without hard links: ${path}`)
   }
-  return path
+  return full
 }
 
-function writeAudio(audio, path, bits, ctx) {
+function writeAudio(audio, full, bits, ctx) {
   const bytes = encodeWav(audio, { bits })
-  const full = ctx.resolveOut(path)
   writeFileSync(full, bytes)
   return { path: ctx.rel(full), ...metadata(audio) }
 }

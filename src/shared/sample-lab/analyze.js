@@ -133,10 +133,10 @@ const KEY_PROFILES = Object.entries(PROFILES).map(([mode, values]) => [mode, cen
 
 export function detectKey({ sampleRate, channels }) {
   const samples = mono(channels)
-  const size = 4096
+  const size = 8192
   const readSpectrum = spectrum(size)
   const chroma = new Float64Array(12)
-  const low = Math.max(1, Math.floor(45 * size / sampleRate))
+  const low = Math.max(1, Math.ceil(80 * size / sampleRate))
   const high = Math.min(size / 2 - 1, Math.ceil(5000 * size / sampleRate))
   let tonalFrames = 0
   for (let start = 0; start < samples.length; start += size / 2) {
@@ -144,7 +144,7 @@ export function detectKey({ sampleRate, channels }) {
     if (length < 3 || (start > 0 && length < size / 2)) break
     const power = readSpectrum(samples, start, length)
     let total = 0
-    for (const value of power) total += value
+    for (let k = low; k < power.length; k++) total += power[k]
     if (total < 1e-9) continue
     const peaks = []
     for (let k = low; k <= high; k++) {
@@ -163,7 +163,7 @@ export function detectKey({ sampleRate, channels }) {
       const offset = 0.5 * (left - right) / (left + right - 2 * mid)
       const hz = (k + offset) * sampleRate / size
       const note = Math.round(69 + 12 * Math.log2(hz / 440))
-      chroma[((note % 12) + 12) % 12] += Math.sqrt(power[k])
+      chroma[((note % 12) + 12) % 12] += Math.log1p(Math.sqrt(power[k]))
     }
   }
   if (!tonalFrames) return { key: null, tonic: null, mode: null, confidence: 0 }

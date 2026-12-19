@@ -1,9 +1,19 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bridgeClient, createProjectTools, projectTools } from '../src/mcp/project-tools.js'
 import { createHandler, workspaceContext } from '../src/mcp/server.js'
+
+vi.mock('node:os', async importOriginal => {
+  const os = await importOriginal()
+  return { ...os, homedir: vi.fn(os.homedir) }
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 
 const findTool = (tools, name) => tools.find(tool => tool.name === name)
 const bytes = Buffer.from([82, 73, 70, 70, 1, 2, 3])
@@ -86,11 +96,59 @@ describe('MCP project tools', () => {
     await expect(tool.run({ out: '../outside.wav' }, ctx)).rejects.toThrow(/inside the workspace/)
   }))
 
+  it('refuses mix and stem output through a workspace link', async ({ skip }) => withWorkspace(ctx => withWorkspace(async outside => {
+    try { await symlink(outside.workspace, ctx.resolveIn('stems'), 'junction') }
+    catch (error) {
+      if (error.code === 'EPERM') return skip()
+      throw error
+    }
+    const tools = createProjectTools(async method => method === 'renderMix'
+      ? { wavBase64 } : [{ trackId: 'one', name: 'Bass', wavBase64 }])
+    await expect(findTool(tools, 'render_mix').run({ out: 'stems/new/mix.wav' }, ctx)).rejects.toThrow(/inside the workspace/)
+    await expect(findTool(tools, 'render_stems').run({}, ctx)).rejects.toThrow(/inside the workspace/)
+  })))
+
+  it('picks the newest bridge config across both app names and honors the override', async () => withWorkspace(async ctx => {
+    vi.stubEnv('APPDATA', ctx.workspace)
+    vi.stubEnv('XDG_CONFIG_HOME', ctx.workspace)
+    vi.stubEnv('SYNTH_BRIDGE_FILE', undefined)
+    vi.mocked(homedir).mockReturnValueOnce(ctx.workspace).mockReturnValueOnce(ctx.workspace)
+    const appData = process.platform === 'darwin' ? join(ctx.workspace, 'Library', 'Application Support') : ctx.workspace
+    const dev = join(appData, 'synth-daw', 'agent-bridge.json')
+    const packaged = join(appData, 'Synth DAW', 'agent-bridge.json')
+    for (const [name, file, port] of [['synth-daw', dev, 23456], ['Synth DAW', packaged, 23457]]) {
+      await mkdir(join(appData, name), { recursive: true })
+      await writeFile(file, JSON.stringify({ port, token: name, pid: process.pid }))
+    }
+    const fetch = vi.fn(async (_url, { headers }) => Response.json({ ok: true, result: headers.Authorization }))
+    const client = bridgeClient({ fetch })
+    await utimes(dev, 100, 100)
+    await expect(client('state')).resolves.toBe('Bearer Synth DAW')
+    await utimes(packaged, 50, 50)
+    await expect(client('state')).resolves.toBe('Bearer synth-daw')
+    vi.stubEnv('SYNTH_BRIDGE_FILE', packaged)
+    await expect(client('state')).resolves.toBe('Bearer Synth DAW')
+  }))
+
+  it('withholds the bridge token for a dead PID and treats EPERM as alive', async () => {
+    const pid = 23456
+    const kill = vi.spyOn(process, 'kill')
+      .mockImplementationOnce(() => { throw Object.assign(new Error(), { code: 'ESRCH' }) })
+      .mockImplementationOnce(() => { throw Object.assign(new Error(), { code: 'EPERM' }) })
+    const fetch = vi.fn(async () => Response.json({ ok: true, result: 'connected' }))
+    const client = bridgeClient({ readConfig: async () => ({ port: 23456, token: 'test', pid }), fetch })
+    await expect(client('state')).rejects.toThrow('Synth is not running')
+    expect(fetch).not.toHaveBeenCalled()
+    await expect(client('state')).resolves.toBe('connected')
+    expect(kill.mock.calls).toEqual([[pid, 0], [pid, 0]])
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
   it('returns the not-running message as an MCP tool error for both missing config and refused connections', async () => {
     const unavailable = [
       bridgeClient({ readConfig: async () => { throw Object.assign(new Error(), { code: 'ENOENT' }) } }),
       bridgeClient({
-        readConfig: async () => ({ port: 23456, token: 'test' }),
+        readConfig: async () => ({ port: 23456, token: 'test', pid: process.pid }),
         fetch: async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }) }
       })
     ]
@@ -101,5 +159,15 @@ describe('MCP project tools', () => {
         isError: true, content: [{ type: 'text', text: 'Synth is not running (start the desktop app; the bridge is Electron-only)' }]
       })
     }
+  })
+
+  it('tells callers to check project state before retrying a bridge timeout', async () => {
+    const client = bridgeClient({
+      readConfig: async () => ({ port: 23456, token: 'test', pid: process.pid }),
+      fetch: async () => new Response('Gateway Timeout', { status: 504 })
+    })
+    await expect(client('setBpm', { bpm: 90 })).rejects.toThrow(
+      'Synth did not answer within 120 s; the change may still have been applied — check project_state before retrying'
+    )
   })
 })

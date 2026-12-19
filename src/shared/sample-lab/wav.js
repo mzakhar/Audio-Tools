@@ -46,23 +46,22 @@ export function decodeWav(bytes) {
   if (view.byteLength < 12 || text(view, 0, 4) !== 'RIFF' || text(view, 8, 4) !== 'WAVE') {
     invalid('expected a little-endian RIFF/WAVE header')
   }
-  const end = 8 + view.getUint32(4, true)
-  if (end < 12 || end > view.byteLength) invalid('bad RIFF size')
+  const end = Math.min(view.byteLength, 8 + view.getUint32(4, true))
+  if (end < 12) invalid('bad RIFF size')
   let fmt, data
   for (let at = 12; at < end;) {
     if (at + 8 > end) invalid('truncated chunk header')
     const id = text(view, at, 4)
     const size = view.getUint32(at + 4, true)
     const offset = at + 8
+    if (id !== 'data' && offset + size > end) invalid(`truncated "${id}" chunk`)
     at = offset + size + (size & 1)
-    if (at > end) invalid(`truncated "${id}" chunk or padding`)
     if (id === 'fmt ' && !fmt) fmt = readFormat(view, offset, size)
-    if (id === 'data' && !data) data = { offset, size }
+    if (id === 'data' && !data) data = { offset, size: Math.min(size, end - offset) }
   }
   if (!fmt || !data) invalid('missing fmt or data chunk')
   const { format, count, sampleRate, align, bits } = fmt
-  if (data.size % align) invalid('data chunk ends in a partial frame')
-  const frames = data.size / align
+  const frames = Math.floor(data.size / align)
   const channels = Array.from({ length: count }, () => new Float32Array(frames))
   const read = format === 3 ? (source, at) => source.getFloat32(at, true) : pcmReaders[bits]
   let at = data.offset

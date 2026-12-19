@@ -157,16 +157,27 @@ describe('sample MCP tools', () => {
     expect(tempo).toMatchObject({ path: 'chord_tempo_match.wav', bpm: 120, targetBpm: 80, seconds: 0.75 })
   })
 
-  it('refuses outputs outside the workspace, including through a directory link', async () => {
+  it('refuses outputs outside the workspace, including through a directory link', async ({ skip }) => {
     const outside = join(temp, 'outside')
     mkdirSync(outside)
-    symlinkSync(outside, join(workspace, 'linked'), 'junction')
+    try { symlinkSync(outside, join(workspace, 'linked'), 'junction') }
+    catch (error) {
+      if (error.code === 'EPERM') return skip()
+      throw error
+    }
     for (const out of ['../outside/escape.wav', 'linked/nested/escape.wav']) {
       const result = await callRaw('sample_process', { path: 'chord.wav', out, ops: [{ op: 'reverse' }] })
       expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/inside the workspace/) }] })
     }
     expect(existsSync(join(outside, 'escape.wav'))).toBe(false)
     expect(existsSync(join(outside, 'nested'))).toBe(false)
+  })
+
+  it('writes sample output under a workspace folder whose name starts with two dots', async () => {
+    const out = '..takes/chord.wav'
+    const result = await call('sample_process', { path: 'chord.wav', out, ops: [{ op: 'reverse' }] })
+    expect(result.path).toBe(out)
+    expect(readWav(out).channels[0]).toEqual(readWav('chord.wav').channels[0].slice().reverse())
   })
 
   it('refuses input overwrites through paths and hard links, including flip sources', async () => {

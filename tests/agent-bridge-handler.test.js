@@ -4,8 +4,9 @@ import { applyPlan } from '../src/renderer/js/components/assistant-dialog.js'
 import Palettes from '../src/renderer/js/palettes.js'
 import { DEFAULT_KIT_ID } from '../src/renderer/js/pads/kit.js'
 import store, { AddClip, AddTrack, ManageKit, SetMixerParam, SetTrackInstrument } from '../src/renderer/js/store/ProjectStore.js'
+import { encodeWav } from '../src/shared/sample-lab/wav.js'
 
-const wav = Uint8Array.from([82, 73, 70, 70, 1]).buffer
+const wav = encodeWav({ sampleRate: 48000, channels: [Float32Array.of(0.5)] }).buffer
 const base64 = Buffer.from(wav).toString('base64')
 const note = { pitch: 60, startBeat: 0, duration: 1, velocity: 0.8 }
 const findTrack = id => store.getState().tracks.find(track => track.id === id)
@@ -47,6 +48,21 @@ describe('agent bridge handler', () => {
     expect(state.kits[DEFAULT_KIT_ID].slots[36].voice).toBe('bd')
   })
 
+  it('drops out-of-range notes and clamps new and retained notes in a shortened pattern', async () => {
+    const { handle } = setup()
+    const { trackId } = await handle('addTrack', { name: 'Bass' })
+    await handle('writePattern', { track: trackId, bars: 2, notes: [
+      { ...note, startBeat: 3, duration: 3 }, { ...note, startBeat: 5 }
+    ] })
+    const { noteCount } = await handle('writePattern', { track: trackId, bars: 1, replace: false, notes: [
+      { ...note, pitch: 72, startBeat: 3.5 }, { ...note, startBeat: -1 }, { ...note, startBeat: 4 }
+    ] })
+    expect(noteCount).toBe(1)
+    expect(findTrack(trackId).clips[0]).toMatchObject({ duration: 4, notes: [
+      { pitch: 60, startBeat: 3, duration: 1 }, { pitch: 72, startBeat: 3.5, duration: 0.5 }
+    ] })
+  })
+
   it('tiles a named pattern, cuts the last copy, and clears only the involved MIDI arrangement', async () => {
     const { handle } = setup()
     const { trackId } = await handle('addTrack', { name: 'Bass' })
@@ -69,6 +85,24 @@ describe('agent bridge handler', () => {
     expect(findTrack(trackId).clips.map(clip => clip.id)).toEqual([pattern.clipId, 'old'])
   })
 
+  it('replaces overlapping arrangement clips and preserves touching clips on repeat', async () => {
+    const { handle } = setup()
+    const { trackId } = await handle('addTrack', { name: 'Bass' })
+    const other = await handle('addTrack', { name: 'Lead' })
+    const pattern = await handle('writePattern', { track: trackId, name: 'Hook', notes: [note] })
+    for (const [id, startBeat, duration] of [['before', 0, 4], ['overlap', 3, 2], ['after', 8, 4]]) {
+      store.dispatch(AddClip(trackId, { id, type: 'midi', startBeat, duration, notes: [] }))
+    }
+    store.dispatch(AddClip(other.trackId, { id: 'other', type: 'midi', startBeat: 4, duration: 4, notes: [] }))
+    const placements = [{ trackId, patternName: 'Hook', startBeat: 4, bars: 1 }]
+    const first = await handle('arrange', { placements, clear: false })
+    const second = await handle('arrange', { placements })
+    expect(findTrack(trackId).clips.map(clip => clip.id)).toEqual([pattern.clipId, 'before', 'after', second.clips[0].clipId])
+    expect(findTrack(other.trackId).clips.map(clip => clip.id)).toEqual(['other'])
+    store.undo()
+    expect(findTrack(trackId).clips.map(clip => clip.id)).toEqual([pattern.clipId, 'before', 'after', first.clips[0].clipId])
+  })
+
   it('applies a validated assistant plan as one agent undo entry', async () => {
     const { handle } = setup()
     const plan = { summary: 'Set up', actions: [
@@ -85,10 +119,12 @@ describe('agent bridge handler', () => {
   })
 
   it('saves WAV bytes and places the audio clip from its decoded duration', async () => {
-    const { handle, saveRecording, loadBuffer } = setup()
+    const { handle, saveRecording, loadBuffer, decodeAudio } = setup()
+    decodeAudio.mockResolvedValue({ duration: 1.5 })
     const result = await handle('importAudio', { bar: 2, name: 'Take', wavBase64: base64 })
     const filename = result.file.split('/').at(-1)
     expect(saveRecording).toHaveBeenCalledWith('/project', wav, filename)
+    expect(decodeAudio.mock.invocationCallOrder[0]).toBeLessThan(saveRecording.mock.invocationCallOrder[0])
     expect(loadBuffer).toHaveBeenCalledWith(`recordings/${filename}`)
     expect(findTrack(result.trackId)).toMatchObject({
       name: 'Take', type: 'audio', clips: [{ type: 'audio', startBeat: 4, duration: 3, file: result.file, offset: 0 }]
@@ -99,6 +135,26 @@ describe('agent bridge handler', () => {
     const noFolder = setup({ getProjectDir: () => null })
     await expect(noFolder.handle('importAudio', { wavBase64: base64 })).rejects.toThrow(/open or save a project first/i)
     expect(noFolder.saveRecording).not.toHaveBeenCalled()
+  })
+
+  it('validates and sanitizes imported sample names and defaults to agent-sample', async () => {
+    const { handle, saveRecording } = setup()
+    await expect(handle('importAudio', { name: 123, wavBase64: base64 })).rejects.toThrow(/name must be a string/i)
+    expect(saveRecording).not.toHaveBeenCalled()
+    const named = await handle('importAudio', { name: 'Take / One_2.wav', wavBase64: base64 })
+    expect(findTrack(named.trackId)).toMatchObject({ name: 'Take-One_2.wav', clips: [{ name: 'Take-One_2.wav' }] })
+    const unnamed = await handle('importAudio', { wavBase64: base64 })
+    expect(findTrack(unnamed.trackId)).toMatchObject({ name: 'agent-sample', clips: [{ name: 'agent-sample' }] })
+  })
+
+  it('leaves no recording or project edit when the WAV decoder rejects the bytes', async () => {
+    const { handle, saveRecording, loadBuffer, decodeAudio } = setup()
+    decodeAudio.mockRejectedValue(new Error('Invalid WAV data'))
+    await expect(handle('importAudio', { wavBase64: base64 })).rejects.toThrow('Invalid WAV data')
+    expect(decodeAudio).toHaveBeenCalledWith(wav)
+    expect(saveRecording).not.toHaveBeenCalled()
+    expect(loadBuffer).not.toHaveBeenCalled()
+    expect(store.getState().tracks).toEqual([])
   })
 
   it('stores pad WAVs without a folder and edits the requested track kit in one undo step', async () => {
