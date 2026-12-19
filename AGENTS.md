@@ -208,7 +208,7 @@ Facts worth not rediscovering:
 ### Agent MCP
 
 `specs/agent-mcp.md`. `src/mcp/server.js` is a stdio MCP (hand-rolled JSON-RPC,
-no SDK) wired in `.mcp.json`. Sample tools are pure PCM DSP in
+no SDK) wired in `.mcp.json` (Claude Code) and `.codex/config.toml` (Codex); Antigravity has only a global `~/.gemini/antigravity/mcp_config.json`, so its entry uses absolute paths to the main checkout. Sample tools are pure PCM DSP in
 `src/shared/sample-lab/` and run headless; outputs never leave the workspace
 (`workspaceContext.resolveOut`, realpath-checked). Project tools reach the
 running Electron app through `src/main/agent-bridge.js` (127.0.0.1, bearer
