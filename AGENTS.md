@@ -205,6 +205,17 @@ Facts worth not rediscovering:
   reloading the plugin; `MixerEngine.syncEffects()` reconciles `track.effects[]`
   in-place for the same reason.
 
+### Agent MCP
+
+`specs/agent-mcp.md`. `src/mcp/server.js` is a stdio MCP (hand-rolled JSON-RPC,
+no SDK) wired in `.mcp.json`. Sample tools are pure PCM DSP in
+`src/shared/sample-lab/` and run headless; outputs never leave the workspace
+(`workspaceContext.resolveOut`, realpath-checked). Project tools reach the
+running Electron app through `src/main/agent-bridge.js` (127.0.0.1, bearer
+token in `<userData>/agent-bridge.json`, Origin/Host rejected) and
+`src/renderer/js/agent/bridge-handler.js`; each mutation is one
+`dispatchBatch`. Do not add CORS to the bridge or relax its checks.
+
 ### UI shell and instrument selection
 
 `specs/ui-shell.md` and `specs/instrument-browser.md` are one plan in two files.
