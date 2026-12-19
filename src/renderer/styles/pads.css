@@ -6,7 +6,7 @@
 .pads-header, .pads-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
 .pads-header { border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px; }
 .pads-field { display: inline-flex; align-items: center; gap: 6px; }
-.pads-field select { min-height: 28px; }
+.pads-field select { min-height: 28px; min-width: 56px; padding: 0 6px; }
 .pads-pos { min-width: 7ch; text-align: center; }
 
 .pads-strip {
@@ -69,7 +69,7 @@
 .pads-banks { display: flex; gap: 6px; }
 .pads-bank { min-width: 36px; }
 .pads-perf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.pads-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pads-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .pads-slot-name { min-width: 12ch; }
 .pads-slot .btn[aria-pressed="true"] { color: var(--text-inverse); background: var(--state-on); border-color: var(--state-on); }
 .pads-perf .btn[data-lit] { color: var(--text-inverse); background: var(--state-on); border-color: var(--state-on); }
@@ -78,7 +78,7 @@
 .pads-knobs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: 100%; }
 .pads-knob {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; min-width: 0;
-  background: var(--surface-control); border: 1px solid var(--border-subtle); border-radius: var(--radius-m);
+  background: var(--surface-control); border: 1px solid var(--border-subtle); border-top: 2px solid var(--accent); border-radius: var(--radius-m);
   box-shadow: var(--shadow-raised); cursor: ns-resize; touch-action: none; user-select: none;
 }
 .pads-knob:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

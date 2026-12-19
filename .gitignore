@@ -12,3 +12,6 @@ dist/
 specs/ui-baseline/*
 !specs/ui-baseline/0/
 !specs/ui-baseline/final/
+
+__pycache__/
+*.pyc

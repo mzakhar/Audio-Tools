@@ -121,7 +121,7 @@ dialog.ib-dialog[open] { width: min(640px, 94vw); }
 }
 .ib-row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 100px) 34px 68px;
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 160px) 34px 68px;
   gap: 8px;
   align-items: center;
   min-height: 28px;

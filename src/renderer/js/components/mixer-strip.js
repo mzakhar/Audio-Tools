@@ -28,6 +28,8 @@ export class MixerStrip {
     const volFader = document.createElement('input')
     volFader.type = 'range'
     volFader.className = 'mixer-fader filled'
+    volFader.setAttribute('aria-label', `${track?.name ?? 'Track'} volume`)
+    volFader.title = 'Volume'
     volFader.min = 0; volFader.max = 1; volFader.step = 0.01
     volFader.value = channel.volume
     const volPct = channel.volume * 100
@@ -41,6 +43,8 @@ export class MixerStrip {
     const panKnob = document.createElement('input')
     panKnob.type = 'range'
     panKnob.className = 'mixer-pan filled'
+    panKnob.setAttribute('aria-label', `${track?.name ?? 'Track'} pan`)
+    panKnob.title = 'Pan'
     panKnob.min = -1; panKnob.max = 1; panKnob.step = 0.01
     panKnob.value = channel.pan
     const panPct = (channel.pan + 1) / 2 * 100
@@ -79,7 +83,9 @@ export class MixerStrip {
       btn.className = 'effect-slot-btn'
       if (i < effects.length) {
         const effect = effects[i]
-        btn.textContent = effect.type === 'plugin' ? (effect.params?.name || 'plugin') : effect.type
+        const labelText = effect.type === 'plugin' ? (effect.params?.name || 'plugin') : effect.type
+        btn.textContent = labelText
+        btn.title = labelText
         btn.classList.add('occupied')
         btn.addEventListener('click', () => {
           if (this._onEditEffect) this._onEditEffect(this._channelId, effect.id)
@@ -152,7 +158,9 @@ export class MixerStrip {
       newBtn.className = 'effect-slot-btn'
       if (i < effects.length) {
         const effect = effects[i]
-        newBtn.textContent = effect.type === 'plugin' ? (effect.params?.name || 'plugin') : effect.type
+        const labelText = effect.type === 'plugin' ? (effect.params?.name || 'plugin') : effect.type
+        newBtn.textContent = labelText
+        newBtn.title = labelText
         newBtn.classList.add('occupied')
         newBtn.addEventListener('click', () => {
           if (this._onEditEffect) this._onEditEffect(this._channelId, effect.id)

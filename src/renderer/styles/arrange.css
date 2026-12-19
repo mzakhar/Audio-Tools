@@ -219,7 +219,7 @@
   transition: height 0.12s ease;
 }
 #mixer-bar.open {
-  height: 148px;
+  height: 178px;
   padding: 6px;
   overflow-x: auto;
 }
@@ -228,38 +228,41 @@
 }
 /* One panel per strip: label on top, then fader/pan, M S side by side. */
 .mixer-strip {
-  width: 88px;
+  width: 108px;
   flex-shrink: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-content: start;
   justify-items: center;
-  padding: 6px 4px;
-  gap: 4px;
+  padding: 6px 6px;
+  gap: 5px;
   background: var(--surface-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-m);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .mixer-strip > :is(.mixer-strip-label, .mixer-fader, .mixer-pan, .mixer-effect-slots, .mixer-sends) {
   grid-column: 1 / -1;
 }
 .mixer-strip-label {
-  font: 600 11px var(--font-ui);
+  font: 600 11px/1.2 var(--font-ui);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 78px;
+  max-width: 96px;
   text-align: center;
 }
 /* Attribute selector needed: plain `.mixer-fader` loses to `input[type=range] { width: 90px }`,
    which is wider than the strip and spills over the neighbouring channel. */
 input[type=range].mixer-fader {
-  width: 72px;
+  width: 88px;
+  margin: 2px 0;
 }
 input[type=range].mixer-pan {
-  width: 56px;
+  width: 72px;
+  margin: 2px 0;
 }
 .mixer-strip .mute-btn,
 .mixer-strip .solo-btn {
@@ -268,19 +271,30 @@ input[type=range].mixer-pan {
   padding: 0 6px;
   font-size: 11px;
 }
-.mixer-effect-slots { display: flex; flex-wrap: wrap; gap: 2px; justify-content: center; }
+.mixer-effect-slots { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; width: 100%; }
 .effect-slot-btn {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 3px;
+  min-width: 20px;
+  height: 20px;
+  line-height: 18px;
+  padding: 0 4px;
   font: 10px var(--font-mono);
   color: var(--text-dim);
   background: var(--surface-inset);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-s);
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
-.effect-slot-btn.occupied { color: var(--text); border-color: var(--border-strong); }
+.effect-slot-btn.occupied {
+  width: 100%;
+  color: var(--text);
+  border-color: var(--border-strong);
+  text-align: left;
+  padding: 0 5px;
+}
 .effect-slot-btn:focus-visible,
 .mixer-strip :is(.mute-btn, .solo-btn):focus-visible,
 .mixer-strip input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
