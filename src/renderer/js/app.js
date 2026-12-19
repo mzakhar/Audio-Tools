@@ -8,7 +8,10 @@ import AudioEngine from './audio-engine.js'
 import Palettes, { paletteDefaults } from './palettes.js'
 import Keyboard from './keyboard.js'
 import Recorder from './recorder.js'
-import ProjectStore, { AddTrack, AddClip, TrimClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, ManageKit, SetTrackFlashAssets, SetActivePattern } from './store/ProjectStore.js'
+import ProjectStore, { AddTrack, AddClip, TrimClip, SetMixerParam, SetBpm, RemoveTrack, SetTrackInstrument, SetTrackInstrumentProgram, SetInstrumentParam, SetPluginState, AddEffect, RemoveEffect, DEFAULT_PADS, SetPadsSettings, SetKitSlot, SeedKit, ManageKit, SetTrackFlashAssets, SetActivePattern } from './store/ProjectStore.js'
+import { defaultPluginRegistry } from './plugins/plugin-registry.js'
+import { PluginManagerDialog } from './components/plugin-manager-dialog.js'
+import { EffectDialog } from './components/effect-dialog.js'
 import RackEngine from './rack/rack-engine.js'
 import { routeChannel, routeMidiEvent } from './midi/midi-routing.js'
 import { holdReducer, dropDeviceHold } from './midi/midi-hold.js'
@@ -562,9 +565,15 @@ let _prewarmSig = null
 const kitSig = kit => kit && { ...kit, slots: Object.fromEntries(Object.entries(kit.slots ?? {}).map(([n, { perf, ...def }]) => [n, def])) }
 
 const withoutFlashId = instrument => {
-  if (instrument?.type !== 'fm1') return instrument
-  const { flashAssetId, ...rest } = instrument
-  return rest
+  if (instrument?.type === 'fm1') {
+    const { flashAssetId, ...rest } = instrument
+    return rest
+  }
+  if (instrument?.type === 'plugin') {
+    const { params, state, ...rest } = instrument
+    return rest
+  }
+  return instrument
 }
 
 function refreshHot(state = ProjectStore.getState()) {
@@ -822,6 +831,8 @@ let _rackView = null
 let _instrumentBrowser = null
 let _instrumentSettings = null
 let _libraryDialog = null
+let _pluginManagerDialog = null
+let _effectDialog = null
 let _assistantDialog = null
 let _mixerStrips = new Map()  // channelId → MixerStrip
 let _currentMode = 'synth'    // 'synth' | 'arrange' | 'rack' | 'sequencer' | 'pads'
@@ -1707,7 +1718,88 @@ function renderKnobPanel() {
   if (instrument.type === 'pack') return renderPackKnobs(panel, instrument)
   if (instrument.type === 'kit') return
   if (instrument.type === 'fm1') return renderFm1Panel(panel)
+  if (instrument.type === 'plugin') return renderPluginPanel(panel, instrument, armedTrack()?.id)
   renderPaletteKnobs(panel, instrument, armedTrack()?.id)
+}
+
+function renderPluginPanel(panel, instrument, trackId) {
+  const actions = document.createElement('div')
+  actions.className = 'plugin-panel-actions'
+
+  if (instrument.format === 'vst3' && defaultPluginRegistry.hasNativeBridge()) {
+    const guiBtn = document.createElement('button')
+    guiBtn.type = 'button'
+    guiBtn.className = 'btn midi-btn'
+    guiBtn.textContent = 'Open Native GUI'
+    guiBtn.addEventListener('click', async () => {
+      if (!trackId) return
+      const track = ProjectStore.getState().tracks.find(t => t.id === trackId)
+      if (!track) return
+      await ensureAudio()
+      const entry = liveEntryFor(track)
+      if (!entry?.inst?.openEditor) return
+      guiBtn.disabled = true
+      guiBtn.textContent = 'Editor Open…'
+      try {
+        const snap = await entry.inst.openEditor()
+        if (snap) ProjectStore.dispatch(SetPluginState(trackId, snap.stateBase64, snap.params))
+      } finally {
+        guiBtn.disabled = false
+        guiBtn.textContent = 'Open Native GUI'
+      }
+    })
+    actions.append(guiBtn)
+  } else if (instrument.format === 'vst3') {
+    const note = document.createElement('span')
+    note.className = 'dlg-note'
+    note.textContent = 'VST3 requires Synth Desktop'
+    actions.append(note)
+  }
+
+  const manageBtn = document.createElement('button')
+  manageBtn.type = 'button'
+  manageBtn.className = 'btn midi-btn'
+  manageBtn.textContent = 'Plugins…'
+  manageBtn.addEventListener('click', () => runCommand('plugins'))
+  actions.append(manageBtn)
+  panel.append(actions)
+
+  const desc = defaultPluginRegistry.byId(instrument.pluginId)
+  const defs = desc?.parameters || []
+  const values = instrument.params || {}
+  for (const def of defs.slice(0, 12)) {
+    const group = document.createElement('div')
+    group.className = 'knob-group'
+    const lbl = document.createElement('label')
+    lbl.className = 'knob-label'
+    lbl.textContent = def.label || def.name || def.id
+    const slider = document.createElement('input')
+    slider.type = 'range'
+    slider.className = 'knob-slider filled'
+    slider.min = def.min
+    slider.max = def.max
+    slider.step = def.step
+    const cur = values[def.id] ?? def.defaultValue ?? def.min
+    slider.value = cur
+    const pct = ((cur - def.min) / (def.max - def.min || 1)) * 100
+    slider.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct))}%`)
+    const valEl = document.createElement('span')
+    valEl.className = 'knob-val'
+    valEl.textContent = `${Number(cur).toFixed(def.step < 0.05 ? 2 : 1)}${def.unit ? ' ' + def.unit : ''}`
+    slider.addEventListener('input', () => {
+      const next = parseFloat(slider.value)
+      const p = ((next - def.min) / (def.max - def.min || 1)) * 100
+      slider.style.setProperty('--fill', `${Math.max(0, Math.min(100, p))}%`)
+      valEl.textContent = `${next.toFixed(def.step < 0.05 ? 2 : 1)}${def.unit ? ' ' + def.unit : ''}`
+      if (trackId) {
+        ProjectStore.dispatch(SetInstrumentParam(trackId, def.id, next))
+        const live = _liveInstruments.get(trackId)
+        live?.inst?.setParam?.(def.id, next)
+      }
+    })
+    group.append(lbl, slider, valEl)
+    panel.append(group)
+  }
 }
 
 function renderFm1Panel(panel) {
@@ -1928,6 +2020,7 @@ function initCommandBar() {
   COMMANDS['mixer'] = () => toggleMixer()
   // No listener yet for these two — the instrument agent wires them.
   COMMANDS['library'] = () => document.dispatchEvent(new CustomEvent('open-library'))
+  COMMANDS['plugins'] = () => _pluginManagerDialog?.open()
   if (assistantAvailable()) COMMANDS['assistant'] = () => document.dispatchEvent(new CustomEvent('open-assistant'))
   COMMANDS['instrument-browser'] = () => document.dispatchEvent(new CustomEvent('open-instrument-browser'))
 
@@ -2195,12 +2288,27 @@ function syncMixerStrips(state) {
         channel, track,
         onParam: (channelId, param, value) => {
           document.dispatchEvent(new CustomEvent('mixer-param', { detail: { channelId, param, value } }))
-        }
+        },
+        onAddEffect: channelId => {
+          const t = ProjectStore.getState().tracks.find(tr => tr.mixerChannelId === channelId)
+          if (t) _effectDialog?.openPicker(t.id)
+        },
+        onEditEffect: (channelId, effectId) => {
+          const t = ProjectStore.getState().tracks.find(tr => tr.mixerChannelId === channelId)
+          if (t) _effectDialog?.openEditor(t.id, effectId)
+        },
+        onRemoveEffect: (channelId, effectId) => {
+          const t = ProjectStore.getState().tracks.find(tr => tr.mixerChannelId === channelId)
+          if (t) ProjectStore.dispatch(RemoveEffect(t.id, effectId))
+        },
       })
       _mixerStrips.set(channel.id, strip)
     }
-    // Ensure mixer engine channel exists
-    try { MixerEngine.ensureChannel(channel.id) } catch(e) {}
+    // Ensure mixer engine channel exists and sync insert effects
+    try {
+      MixerEngine.ensureChannel(channel.id)
+      MixerEngine.syncEffects(channel.id, track?.effects || [])
+    } catch(e) {}
   })
 }
 
@@ -3008,7 +3116,15 @@ function boot() {
     fm1Store: fm1Store(),
     fm1Compat: hash => _fm1.compat.get(hash) ?? null,
     openFm1Device,
-    refreshFm1: refreshFm1Cache
+    refreshFm1: refreshFm1Cache,
+    pluginRegistry: defaultPluginRegistry,
+    openPluginManager: () => _pluginManagerDialog?.open(),
+    openPluginEditor: async trackId => {
+      const track = ProjectStore.getState().tracks.find(t => t.id === trackId)
+      if (!track) return null
+      await ensureAudio()
+      return liveEntryFor(track)?.inst?.openEditor?.() ?? null
+    },
   })
   _instrumentBrowser = new InstrumentBrowser({
     store: ProjectStore,
@@ -3017,12 +3133,31 @@ function boot() {
     racks: () => ProjectStore.getState().racks,
     presets: () => ProjectStore.getState().presets || [],
     fm1Rows: () => _fm1.installed,
+    plugins: () => defaultPluginRegistry.list(),
     auditioner: _auditioner,
     ensureTrack: ensureMidiTrack,
     addTrack: () => addMidiTrack(),
     packState,
     openSettings: trackId => document.dispatchEvent(new CustomEvent('open-instrument-settings', { detail: { trackId } }))
   })
+  _pluginManagerDialog = new PluginManagerDialog({
+    registry: defaultPluginRegistry,
+    onLoadInstrument: instrument => {
+      const track = ensureMidiTrack(instrument)
+      if (track) ProjectStore.dispatch(SetTrackInstrument(track.id, instrument))
+    },
+    onInsertEffect: effectParams => {
+      const target = armedTrack() || ProjectStore.getState().tracks[0]
+      if (target) ProjectStore.dispatch(AddEffect(target.id, 'plugin', effectParams))
+    },
+  })
+  _effectDialog = new EffectDialog({
+    store: ProjectStore,
+    registry: defaultPluginRegistry,
+    getEffectNode: (channelId, effectId) => MixerEngine.getEffectNode(channelId, effectId),
+    openPluginManager: () => _pluginManagerDialog?.open(),
+  })
+  defaultPluginRegistry.refresh().catch(() => {})
   _libraryDialog = new LibraryDialog({
     packCatalog: () => _packCatalog,
     canImport: canImportPacks,

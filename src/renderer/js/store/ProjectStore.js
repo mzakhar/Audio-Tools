@@ -13,7 +13,7 @@ function genId(prefix = 'id') { return `${prefix}-${++_idCounter}-${Date.now()}`
 // ---------------------------------------------------------------------------
 // Default state schema
 // ---------------------------------------------------------------------------
-export const CURRENT_VERSION = 8
+export const CURRENT_VERSION = 9
 
 export const DEFAULT_PADS = { loopBars: 2, groove: 0.5, snapGrid: 0.25, snapStrength: 1, metronome: true, countInBars: 1, full: false, ladder: null, repeatRate: '1/16', muted: [] }
 const LADDER_PARAMS = ['velocity', 'tune', 'decay', 'filter']
@@ -132,6 +132,17 @@ export function migrate(projectJson) {
     }
     delete next.patterns
     next.version = 8
+  }
+  if ((next.version ?? 1) < 9) {
+    // DAW plugins: ensure every track carries an effects array and normalize
+    // any plugin instrument/effect shapes.
+    for (const track of next.tracks || []) {
+      if (!Array.isArray(track.effects)) track.effects = []
+      if (track.instrument?.type === 'plugin' && !track.instrument.params) {
+        track.instrument.params = {}
+      }
+    }
+    next.version = 9
   }
   return next
 }
@@ -347,13 +358,45 @@ export function SetInstrumentParam(trackId, key, value) {
     execute(state) {
       const track = state.tracks.find(t => t.id === trackId)
       const instrument = track?.instrument
-      if (!instrument || instrument.type !== 'palette') return state
-      const validated = clampPaletteParam(instrument.paletteKey, key, value)
-      if (validated === undefined) return state
+      if (!instrument) return state
+      if (instrument.type === 'palette') {
+        const validated = clampPaletteParam(instrument.paletteKey, key, value)
+        if (validated === undefined) return state
+        const next = JSON.parse(JSON.stringify(state))
+        const nextTrack = next.tracks.find(t => t.id === trackId)
+        if (!nextTrack.instrument.params) nextTrack.instrument.params = paletteDefaults(nextTrack.instrument.paletteKey)
+        nextTrack.instrument.params[key] = validated
+        return next
+      }
+      if (instrument.type === 'plugin') {
+        const num = Number(value)
+        if (!Number.isFinite(num)) return state
+        const next = JSON.parse(JSON.stringify(state))
+        const nextTrack = next.tracks.find(t => t.id === trackId)
+        if (!nextTrack.instrument.params) nextTrack.instrument.params = {}
+        nextTrack.instrument.params[key] = num
+        return next
+      }
+      return state
+    },
+    undo(state) {
+      return state
+    }
+  }
+}
+
+export function SetPluginState(trackId, stateBase64, params = null) {
+  return {
+    label: 'Update plugin state',
+    execute(state) {
+      const track = state.tracks.find(t => t.id === trackId)
+      if (!track?.instrument || track.instrument.type !== 'plugin') return state
       const next = JSON.parse(JSON.stringify(state))
       const nextTrack = next.tracks.find(t => t.id === trackId)
-      if (!nextTrack.instrument.params) nextTrack.instrument.params = paletteDefaults(nextTrack.instrument.paletteKey)
-      nextTrack.instrument.params[key] = validated
+      nextTrack.instrument.state = stateBase64 ?? null
+      if (params && typeof params === 'object') {
+        nextTrack.instrument.params = { ...(nextTrack.instrument.params || {}), ...params }
+      }
       return next
     },
     undo(state) {
@@ -818,7 +861,37 @@ export function SetEffectParam(trackId, effectId, param, value) {
       if (!track || !track.effects) return next
       const effect = track.effects.find(e => e.id === effectId)
       if (!effect) return next
-      effect.params[param] = value
+      if (effect.type === 'plugin') {
+        if (!effect.params) effect.params = { values: {} }
+        if (param === 'bypass') {
+          effect.params.bypass = Boolean(value)
+        } else {
+          if (!effect.params.values) effect.params.values = {}
+          effect.params.values[param] = value
+        }
+      } else {
+        effect.params[param] = value
+      }
+      return next
+    },
+    undo(state) {
+      return state
+    }
+  }
+}
+
+export function SetEffectPluginState(trackId, effectId, stateBase64, values = null) {
+  return {
+    label: 'Update effect plugin state',
+    execute(state) {
+      const next = JSON.parse(JSON.stringify(state))
+      const track = next.tracks.find(t => t.id === trackId)
+      const effect = track?.effects?.find(e => e.id === effectId)
+      if (!effect || effect.type !== 'plugin') return state
+      effect.params.state = stateBase64 ?? null
+      if (values && typeof values === 'object') {
+        effect.params.values = { ...(effect.params.values || {}), ...values }
+      }
       return next
     },
     undo(state) {

@@ -4,11 +4,12 @@
  * a row of up to 4 effect insert slots, and a sends section.
  */
 export class MixerStrip {
-  constructor(container, { channel, track, onParam, onAddEffect, onRemoveEffect, onSendLevel, buses }) {
+  constructor(container, { channel, track, onParam, onAddEffect, onRemoveEffect, onEditEffect, onSendLevel, buses }) {
     this._channelId = channel.id
     this._onParam = onParam
     this._onAddEffect = onAddEffect || null
     this._onRemoveEffect = onRemoveEffect || null
+    this._onEditEffect = onEditEffect || null
     this._onSendLevel = onSendLevel ?? null
     this._buses = buses ?? []
     this._el = document.createElement('div')
@@ -78,10 +79,11 @@ export class MixerStrip {
       btn.className = 'effect-slot-btn'
       if (i < effects.length) {
         const effect = effects[i]
-        btn.textContent = effect.type
+        btn.textContent = effect.type === 'plugin' ? (effect.params?.name || 'plugin') : effect.type
         btn.classList.add('occupied')
         btn.addEventListener('click', () => {
-          if (this._onRemoveEffect) this._onRemoveEffect(this._channelId, effect.id)
+          if (this._onEditEffect) this._onEditEffect(this._channelId, effect.id)
+          else if (this._onRemoveEffect) this._onRemoveEffect(this._channelId, effect.id)
         })
       } else {
         btn.textContent = '+'
@@ -150,10 +152,11 @@ export class MixerStrip {
       newBtn.className = 'effect-slot-btn'
       if (i < effects.length) {
         const effect = effects[i]
-        newBtn.textContent = effect.type
+        newBtn.textContent = effect.type === 'plugin' ? (effect.params?.name || 'plugin') : effect.type
         newBtn.classList.add('occupied')
         newBtn.addEventListener('click', () => {
-          if (this._onRemoveEffect) this._onRemoveEffect(this._channelId, effect.id)
+          if (this._onEditEffect) this._onEditEffect(this._channelId, effect.id)
+          else if (this._onRemoveEffect) this._onRemoveEffect(this._channelId, effect.id)
         })
       } else {
         newBtn.textContent = '+'

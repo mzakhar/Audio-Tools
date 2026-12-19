@@ -2,6 +2,7 @@
 // No DOM, no globals — see specs/instrument-browser.md phase 1.
 
 import { fm1InstrumentFor } from '../fm1/descriptor.js'
+import { pluginInstrumentFor } from '../../../shared/plugin-contract.js'
 
 const manifestOf = pack => pack?.manifest || pack
 
@@ -74,13 +75,29 @@ function presetRow(preset) {
   }
 }
 
-export function buildIndex({ packs = [], palettes = {}, racks = {}, presets = [], fm1 = [] } = {}) {
+function pluginRow(plugin) {
+  const tag = plugin.format === 'vst3' ? 'VST3' : 'Web Plugin'
+  return {
+    key: `plugin:${plugin.id}`,
+    kind: 'plugin',
+    label: plugin.name,
+    sub: `${tag} · ${plugin.vendor || 'Plugin'}`,
+    program: null,
+    plugin,
+    instrument: pluginInstrumentFor(plugin),
+  }
+}
+
+export function buildIndex({ packs = [], palettes = {}, racks = {}, presets = [], fm1 = [], plugins = [] } = {}) {
   const rows = []
   for (const pack of packs) rows.push(...packRows(pack))
   for (const [paletteKey, palette] of Object.entries(palettes)) rows.push(paletteRow(paletteKey, palette))
   for (const [rackId, rack] of Object.entries(racks)) rows.push(rackRow(rackId, rack))
   for (const preset of presets) rows.push(presetRow(preset))
   for (const record of fm1) rows.push(fm1Row(record))
+  for (const plugin of plugins) {
+    if (plugin?.isInstrument) rows.push(pluginRow(plugin))
+  }
   return rows
 }
 

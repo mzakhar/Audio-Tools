@@ -8,6 +8,7 @@
  */
 
 import RackEngine from '../rack/rack-engine.js'
+import { createPluginEffectNode } from '../plugins/plugin-session.js'
 
 let _chainIdCounter = 0
 let _effectIdCounter = 0
@@ -117,6 +118,7 @@ function _createEffectNodes(ctx, type, params) {
     case 'compressor': return _createCompressorNodes(ctx, params || {})
     case 'gain':       return _createGainNodes(ctx, params || {})
     case 'rack':       return _createRackNodes(ctx, params || {})
+    case 'plugin':     return createPluginEffectNode(ctx, params || {})
     default:           throw new Error(`Unknown effect type: ${type}`)
   }
 }
@@ -197,6 +199,7 @@ function _setNodeParam(type, nodes, param, value) {
     case 'compressor': _setCompressorParam(nodes, param, value); break
     case 'gain':       _setGainParam(nodes, param, value);       break
     case 'rack':       break
+    case 'plugin':     nodes.setParam?.(param, value);           break
     default: throw new Error(`Unknown effect type: ${type}`)
   }
 }
@@ -261,6 +264,7 @@ const EffectChain = {
       try { node.disconnect() } catch (_) { /* safe */ }
     }
     if (removed.nodes.handle) RackEngine.unmount(removed.nodes.handle)
+    if (removed.nodes.dispose) removed.nodes.dispose()
 
     _rewire(chain)
   },
@@ -299,6 +303,13 @@ const EffectChain = {
     return { ...effect.nodes.params }
   },
 
+  /** Return the internal node wrapper (used by plugin inserts for native editor/state). */
+  getEffectNode(chainHandle, effectId) {
+    const chain = _chains.get(chainHandle)
+    if (!chain) return null
+    return chain.effects.find(e => e.id === effectId)?.nodes || null
+  },
+
   /**
    * Destroy the chain and disconnect all nodes.
    * @param {string} chainHandle
@@ -316,6 +327,7 @@ const EffectChain = {
         try { node.disconnect() } catch (_) { /* safe */ }
       }
       if (effect.nodes.handle) RackEngine.unmount(effect.nodes.handle)
+      if (effect.nodes.dispose) effect.nodes.dispose()
     }
 
     _chains.delete(chainHandle)

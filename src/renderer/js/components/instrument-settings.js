@@ -5,7 +5,8 @@
 import Palettes from '../palettes.js'
 import { kitFor, DEFAULT_KIT_ID } from '../pads/kit.js'
 import { openDialog } from '../ui/dialog.js'
-import { SetTrackInstrument, SetTrackMidiChannel, SetTrackMidiDevice } from '../store/ProjectStore.js'
+import { SetTrackInstrument, SetTrackMidiChannel, SetTrackMidiDevice, SetInstrumentParam, SetPluginState } from '../store/ProjectStore.js'
+import { pluginInstrumentFor } from '../../../shared/plugin-contract.js'
 import { fm1Descriptor, fm1InstrumentFor, FM1_MHZ_CHOICES, slowWarning } from '../fm1/descriptor.js'
 import { downloadFirmware } from '../fm1/download.js'
 
@@ -127,6 +128,7 @@ export class InstrumentSettings {
     option(source, 'rack', 'Rack')
     option(source, 'kit', 'Drum Kit')
     option(source, 'fm1', 'FM-1 Device')
+    option(source, 'plugin', 'DAW Plugin')
     source.value = instrument.type || 'palette'
     source.onchange = () => {
       const keep = { ...(instrument.bendRange != null ? { bendRange: instrument.bendRange } : {}), ...(instrument.modDest ? { modDest: instrument.modDest } : {}) }
@@ -143,6 +145,11 @@ export class InstrumentSettings {
         if (record) this.set(fm1InstrumentFor(record, keep))
         else { this.fm1Missing = true; this.render() }
       }
+      if (source.value === 'plugin') {
+        const first = this.deps.pluginRegistry?.instruments?.()[0]
+        if (first) this.set(pluginInstrumentFor(first, keep))
+        else this.render()
+      }
     }
     this.bodyEl.append(field('Source', source))
     if (this.fm1Missing) {
@@ -156,7 +163,74 @@ export class InstrumentSettings {
     else if (instrument.type === 'rack') this.renderRack(instrument, racks)
     else if (instrument.type === 'kit') this.renderKit(instrument)
     else if (instrument.type === 'fm1') this.renderFm1(track, instrument)
+    else if (instrument.type === 'plugin') this.renderPlugin(track, instrument)
     else this.renderInternal(instrument)
+  }
+
+  renderPlugin(track, instrument) {
+    const registry = this.deps.pluginRegistry
+    const plugins = registry?.instruments?.() || []
+    const select = document.createElement('select')
+    select.setAttribute('aria-label', 'Plugin')
+    if (!plugins.some(p => p.id === instrument.pluginId)) {
+      option(select, instrument.pluginId || '', `${instrument.name || instrument.pluginId || 'Plugin'} (unavailable)`)
+    }
+    for (const p of plugins) {
+      option(select, p.id, `${p.name} (${p.format.toUpperCase()})`)
+    }
+    select.value = instrument.pluginId || ''
+    select.onchange = () => {
+      const chosen = plugins.find(p => p.id === select.value)
+      if (!chosen) return
+      const keep = { ...(instrument.bendRange != null ? { bendRange: instrument.bendRange } : {}), ...(instrument.modDest ? { modDest: instrument.modDest } : {}) }
+      this.set(pluginInstrumentFor(chosen, keep))
+    }
+    this.bodyEl.append(field('Plugin', select))
+
+    if (instrument.format === 'vst3' && !registry?.hasNativeBridge?.()) {
+      this.bodyEl.append(note('VST3 plugins require Synth Desktop.'))
+    }
+
+    const actions = document.createElement('div')
+    actions.className = 'dlg-row'
+    if (instrument.format === 'vst3' && registry?.hasNativeBridge?.()) {
+      const guiBtn = document.createElement('button')
+      guiBtn.type = 'button'
+      guiBtn.className = 'btn'
+      guiBtn.textContent = 'Open Native GUI'
+      guiBtn.onclick = async () => {
+        guiBtn.disabled = true
+        try {
+          const snap = await this.deps.openPluginEditor?.(track.id)
+          if (snap) this.deps.store.dispatch(SetPluginState(track.id, snap.stateBase64, snap.params))
+        } finally {
+          guiBtn.disabled = false
+        }
+      }
+      actions.appendChild(guiBtn)
+    }
+    const manageBtn = document.createElement('button')
+    manageBtn.type = 'button'
+    manageBtn.className = 'btn'
+    manageBtn.textContent = 'Plugin Manager…'
+    manageBtn.onclick = () => this.deps.openPluginManager?.()
+    actions.appendChild(manageBtn)
+    this.bodyEl.append(actions)
+
+    const desc = registry?.byId?.(instrument.pluginId)
+    const params = desc?.parameters || []
+    for (const p of params.slice(0, 16)) {
+      const slider = document.createElement('input')
+      slider.type = 'range'
+      slider.min = p.min
+      slider.max = p.max
+      slider.step = p.step
+      slider.value = instrument.params?.[p.id] ?? p.defaultValue
+      slider.oninput = () => {
+        this.deps.store.dispatch(SetInstrumentParam(track.id, p.id, parseFloat(slider.value)))
+      }
+      this.bodyEl.append(field(p.label || p.name || p.id, slider))
+    }
   }
 
   renderFm1(track, instrument) {

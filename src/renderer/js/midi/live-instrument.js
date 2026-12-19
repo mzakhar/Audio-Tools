@@ -13,6 +13,7 @@ import { kitFor } from '../pads/kit.js'
 import { kitInstrument } from '../pads/kit-voices.js'
 import { fm1Descriptor, bendBytes, modBytes } from '../fm1/descriptor.js'
 import { userSampleStoreFor as defaultUserSampleStoreFor } from '../instruments/user-samples.js'
+import { createPluginInstrument } from '../plugins/plugin-session.js'
 
 const DEFAULT_BEND_RANGE = 2 // semitones, the GM default
 let auditionSeq = 0          // FM-1 audition keys: 'audition:<n>', one per build
@@ -116,6 +117,10 @@ export function instrumentFor(instrument, { palettes, ctx, output, racks, kits, 
         standingMod = null
       }
     }
+  }
+
+  if (instrument.type === 'plugin') {
+    return createPluginInstrument(instrument, { ctx, output, onStatus })
   }
 
   if (instrument.type === 'kit') {

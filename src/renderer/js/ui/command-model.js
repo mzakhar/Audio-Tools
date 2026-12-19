@@ -185,6 +185,14 @@ export function commandItems(opts = {}) {
       visible: true,
     },
     {
+      id: 'plugins',
+      label: 'Plugins…',
+      shortcut: null,
+      group: 'setup',
+      enabled: true,
+      visible: true,
+    },
+    {
       id: 'mixer',
       label: 'Mixer',
       shortcut: 'Ctrl+Shift+M',
