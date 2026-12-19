@@ -48,7 +48,7 @@ load order to respect — import what you need.
 - **`app.js`** — wires everything together. Entry point is `boot()`, called on
   `DOMContentLoaded`.
 
-`ProjectStore` schema is at **version 8**, with `migrate()` in
+`ProjectStore` schema is at **version 9**, with `migrate()` in
 `src/renderer/js/store/ProjectStore.js` (`CURRENT_VERSION` at line 16). Bump both
 together and add a migration step; never renumber an existing one.
 
@@ -158,6 +158,43 @@ Facts worth not rediscovering:
   and the manifest last, because the manifest is the commit point.
 - `importSf2Preset` takes a path named by the renderer, so the folder registry
   is what authorizes reading it. Do not weaken that check.
+
+### DAW plugins
+
+Specced in `specs/daw-plugins.md`. Synth supports DAW plugins as both **MIDI
+track instruments** (`track.instrument.type === 'plugin'`) and **mixer channel
+insert effects** (`track.effects[].type === 'plugin'`):
+
+```
+shared/plugin-contract.js              pure descriptor/id/param normalization
+scripts/vst3-host.py                   out-of-process VST3 host (pedalboard/JUCE)
+main/plugin-host.js                    VST3 folder registry, scan cache, path auth, JSON-RPC
+renderer/js/plugins/web-plugins.js     built-in pure Web Audio instruments & FX (no worklet)
+renderer/js/plugins/plugin-registry.js unified Web + VST3 catalog
+renderer/js/plugins/plugin-session.js  Web + VST3 audio runtime (instrument & insert)
+renderer/js/components/plugin-manager-dialog.js  Plugins… dialog (⋯ menu)
+renderer/js/components/effect-dialog.js          Mixer insert picker & parameter editor
+```
+
+Facts worth not rediscovering:
+
+- **Two formats, one contract**: `format: 'web'` runs everywhere (Electron,
+  HTTPS, plain-HTTP LAN, `OfflineAudioContext` bounce); `format: 'vst3'` runs in
+  Electron Desktop via `window.dawPlugins` + `scripts/vst3-host.py` (Python
+  `pedalboard` + `numpy`) and gracefully bypasses / marks unavailable on Web.
+- **Windows `.vst3` bundles**: `scripts/vst3-host.py` resolves `.vst3` directory
+  bundles to `Contents/x86_64-win/*.vst3` before calling `pedalboard`, and
+  enumerates multi-plugin bundles (e.g. `Koala.vst3` exposes both
+  `Koala Sampler (Instrument)` and `Koala Sampler (Effect)`).
+- **Noisy VST3 binaries**: `scripts/vst3-host.py` duplicates OS fd 1 to a
+  private protocol stream and redirects fd 1 → stderr before importing
+  `pedalboard`, so plugin stdout debug logs never corrupt JSON-RPC.
+- **Path authorization**: `main/plugin-host.js` only loads `.vst3` paths inside
+  default OS VST3 directories or user-added folders. Do not weaken that check.
+- **Live param updates**: `withoutFlashId()` in `app.js` omits `params`/`state`
+  from plugin rebuild signatures so knob drags push `setParam()` live without
+  reloading the plugin; `MixerEngine.syncEffects()` reconciles `track.effects[]`
+  in-place for the same reason.
 
 ### UI shell and instrument selection
 

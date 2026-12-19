@@ -59,3 +59,20 @@ contextBridge.exposeInMainWorld('fm1Firmware', {
     return () => ipcRenderer.removeListener('fm1:progress', callback)
   },
 })
+
+contextBridge.exposeInMainWorld('dawPlugins', {
+  available: () => ipcRenderer.invoke('dawPlugins:available'),
+  listFolders: () => ipcRenderer.invoke('dawPlugins:listFolders'),
+  addFolder: () => ipcRenderer.invoke('dawPlugins:addFolder'),
+  removeFolder: folderPath => ipcRenderer.invoke('dawPlugins:removeFolder', folderPath),
+  list: () => ipcRenderer.invoke('dawPlugins:list'),
+  scan: () => ipcRenderer.invoke('dawPlugins:scan'),
+  load: opts => ipcRenderer.invoke('dawPlugins:load', opts),
+  unload: instanceId => ipcRenderer.invoke('dawPlugins:unload', instanceId),
+  setParam: (instanceId, paramId, value) => ipcRenderer.invoke('dawPlugins:setParam', instanceId, paramId, value),
+  getState: instanceId => ipcRenderer.invoke('dawPlugins:getState', instanceId),
+  setState: (instanceId, stateBase64) => ipcRenderer.invoke('dawPlugins:setState', instanceId, stateBase64),
+  openEditor: instanceId => ipcRenderer.invoke('dawPlugins:openEditor', instanceId),
+  renderInstrument: opts => ipcRenderer.invoke('dawPlugins:renderInstrument', opts),
+  processEffect: opts => ipcRenderer.invoke('dawPlugins:processEffect', opts),
+})

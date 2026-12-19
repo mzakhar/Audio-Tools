@@ -273,6 +273,37 @@
     </div>
   </dialog>
 
+  <dialog id="plugins-dialog" class="app-dialog" aria-labelledby="pm-title">
+    <div class="dlg-header">
+      <span id="pm-title" class="dlg-title">PLUGINS</span>
+      <button class="btn dlg-close-btn" data-close-dialog="plugins-dialog" aria-label="Close plugins">✕</button>
+    </div>
+    <div class="dlg-body">
+      <p id="pm-status" class="dlg-note" role="status" aria-live="polite"></p>
+      <div id="pm-folders-section" class="pm-folders-section" hidden>
+        <div class="pm-toolbar">
+          <span class="pm-section-label">VST3 FOLDERS</span>
+          <button id="pm-add-folder-btn" type="button" class="btn pm-small-btn">+ ADD FOLDER</button>
+          <button id="pm-scan-btn" type="button" class="btn pm-small-btn">RESCAN VST3</button>
+        </div>
+        <div id="pm-folders"></div>
+      </div>
+      <div class="pm-toolbar">
+        <input id="pm-search" class="pm-search" type="search" placeholder="Search plugins…" aria-label="Search plugins">
+      </div>
+      <div id="pm-filters" class="pm-filters" role="group" aria-label="Plugin filters"></div>
+      <ul id="pm-list" class="pm-list"></ul>
+    </div>
+  </dialog>
+
+  <dialog id="effect-dialog" class="app-dialog" aria-labelledby="efx-title">
+    <div class="dlg-header">
+      <span id="efx-title" class="dlg-title">EFFECT INSERT</span>
+      <button class="btn dlg-close-btn" data-close-dialog="effect-dialog" aria-label="Close effect dialog">✕</button>
+    </div>
+    <div id="efx-body" class="dlg-body"></div>
+  </dialog>
+
   <div id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="js/app.js"></script>

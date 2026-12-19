@@ -27,8 +27,8 @@ const v7 = () => ({
 describe('schema v8 migration (909 patterns -> kit MIDI clip)', () => {
   it('bumps the version and drops patterns', () => {
     const next = migrate(v7())
-    expect(CURRENT_VERSION).toBe(8)
-    expect(next.version).toBe(8)
+    expect(CURRENT_VERSION).toBe(9)
+    expect(next.version).toBe(CURRENT_VERSION)
     expect(next.patterns).toBeUndefined()
   })
 

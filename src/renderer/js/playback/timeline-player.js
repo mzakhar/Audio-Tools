@@ -14,6 +14,7 @@ import { kitInstrument } from '../pads/kit-voices.js'
 import { instrumentFor as descriptorInstrumentFor } from '../midi/live-instrument.js'
 import { userSampleStoreFor as defaultUserSampleStoreFor } from '../instruments/user-samples.js'
 import { fm1Descriptor, failureText } from '../fm1/descriptor.js'
+import { createPluginInstrument } from '../plugins/plugin-session.js'
 
 const FM1_SLACK = 0.03 // seconds of timer jitter on top of the session's own lead
 
@@ -58,6 +59,20 @@ export function instrumentFor(track, { palettes, ctx, output, rackHandles, kits,
     const handle = rackHandles.find(entry => entry.rack.id === instrument.rackId)
     const moduleId = handle && [...handle.mods].find(([, entry]) => entry.def?.type === 'midi-in')?.[0]
     return moduleId ? rackInstrument(handle, moduleId) : null
+  }
+  if (instrument.type === 'plugin') {
+    const inst = createPluginInstrument(instrument, { ctx, output })
+    if (!inst) return null
+    packInstruments?.push(inst)
+    return (note, time, stopTime) => {
+      inst.noteOn(note.pitch, (note.velocity ?? 0.8) * 127, time)
+      if (typeof ctx.startRendering === 'function' || instrument.format === 'web') {
+        inst.noteOff(note.pitch, stopTime)
+      } else {
+        const delay = Math.max(0, (stopTime - ctx.currentTime) * 1000)
+        setTimeout(() => inst.noteOff(note.pitch, stopTime), delay)
+      }
+    }
   }
   if (instrument.type === 'kit') {
     const kit = kitFor(instrument.kitId, kits)

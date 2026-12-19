@@ -33,6 +33,7 @@ const SCOPES = [
   { id: 'recent',  label: 'RECENT',   scope: 'all', only: 'recent' },
   { id: 'preset',  label: 'PRESETS',  scope: 'preset' },
   { id: 'fm1',     label: 'FM-1',     scope: 'fm1' },
+  { id: 'plugin',  label: 'PLUGINS',  scope: 'plugin' },
 ]
 
 export class InstrumentBrowser {
@@ -133,6 +134,7 @@ export class InstrumentBrowser {
       racks: this.deps.racks?.() || {},
       presets: this.deps.presets?.() || [],
       fm1: this.deps.fm1Rows?.() || [],
+      plugins: this.deps.plugins?.() || [],
     })
   }
 

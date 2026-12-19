@@ -26,7 +26,7 @@ const MixerEngine = {
 
     pan.connect(AudioEngine.getMasterInput())
 
-    const ch = { gain, pan, chainHandle }
+    const ch = { gain, pan, chainHandle, storeEffectMap: new Map() }
     _channels.set(channelId, ch)
     return ch
   },
@@ -100,6 +100,59 @@ const MixerEngine = {
     const ch = _channels.get(channelId)
     if (!ch) return
     EffectChain.setEffectParam(ch.chainHandle, effectId, param, value)
+  },
+
+  /**
+   * Reconcile a channel's live EffectChain with the store's `track.effects[]`.
+   * Preserves running plugin instances when id + type + pluginId match.
+   */
+  syncEffects(channelId, effects = []) {
+    const ch = _channels.get(channelId)
+    if (!ch) return
+    const wanted = Array.isArray(effects) ? effects : []
+    const sigOf = e => `${e.id}|${e.type}|${e.params?.pluginId || ''}|${e.params?.rack?.id || ''}`
+    const prevSigs = [...ch.storeEffectMap.values()].map(v => v.sig)
+    const nextSigs = wanted.map(sigOf)
+    const sameOrder = prevSigs.length === nextSigs.length && prevSigs.every((s, i) => s === nextSigs[i])
+
+    if (!sameOrder) {
+      for (const entry of ch.storeEffectMap.values()) {
+        try { EffectChain.removeEffect(ch.chainHandle, entry.chainEffectId) } catch (_) {}
+      }
+      ch.storeEffectMap.clear()
+      for (const eff of wanted) {
+        try {
+          const chainEffectId = EffectChain.addEffect(ch.chainHandle, eff.type, eff.params || {})
+          ch.storeEffectMap.set(eff.id, { chainEffectId, sig: sigOf(eff) })
+        } catch (_) {}
+      }
+      return
+    }
+
+    // Same chain topology: push param/bypass updates in-place
+    for (const eff of wanted) {
+      const entry = ch.storeEffectMap.get(eff.id)
+      if (!entry) continue
+      if (eff.type === 'plugin') {
+        EffectChain.setEffectParam(ch.chainHandle, entry.chainEffectId, 'bypass', Boolean(eff.params?.bypass))
+        for (const [k, v] of Object.entries(eff.params?.values || {})) {
+          EffectChain.setEffectParam(ch.chainHandle, entry.chainEffectId, k, v)
+        }
+      } else if (eff.type !== 'rack') {
+        for (const [k, v] of Object.entries(eff.params || {})) {
+          try { EffectChain.setEffectParam(ch.chainHandle, entry.chainEffectId, k, v) } catch (_) {}
+        }
+      }
+    }
+  },
+
+  /** Return the live EffectChain node wrapper for a store effect id. */
+  getEffectNode(channelId, storeEffectId) {
+    const ch = _channels.get(channelId)
+    if (!ch) return null
+    const mapped = ch.storeEffectMap.get(storeEffectId)
+    const targetId = mapped ? mapped.chainEffectId : storeEffectId
+    return EffectChain.getEffectNode(ch.chainHandle, targetId)
   },
 
   getOutput(channelId) {
