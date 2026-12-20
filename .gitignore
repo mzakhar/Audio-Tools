@@ -15,3 +15,5 @@ specs/ui-baseline/*
 
 __pycache__/
 *.pyc
+# Agent MCP sample workspace (specs/agent-mcp.md)
+synth-workspace/

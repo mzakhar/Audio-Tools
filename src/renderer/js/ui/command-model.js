@@ -15,11 +15,12 @@ const DEFAULTS = {
   midiInput: null,
   canImportPacks: true,
   assistant: false,
+  agentConnect: false,
   fm1Armed: false,
 }
 
 export function commandItems(opts = {}) {
-  const { mode, projectOpen, recording, masterRecording, canRecordMaster, midiInput, canImportPacks, assistant, fm1Armed } = { ...DEFAULTS, ...(opts || {}) }
+  const { mode, projectOpen, recording, masterRecording, canRecordMaster, midiInput, canImportPacks, assistant, agentConnect, fm1Armed } = { ...DEFAULTS, ...(opts || {}) }
 
   const isArrange = mode === 'arrange'
 
@@ -208,6 +209,14 @@ export function commandItems(opts = {}) {
       // No route, no entry: an item that cannot work does not exist here.
       enabled: true,
       visible: !!assistant,
+    },
+    {
+      id: 'agent-connect',
+      label: 'Connect agent…',
+      shortcut: null,
+      group: 'setup',
+      enabled: true,
+      visible: agentConnect,
     },
     {
       id: 'instrument-browser',

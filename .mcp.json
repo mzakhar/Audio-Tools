@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "synth": {
+      "command": "node",
+      "args": ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "src/mcp/server.js", "--workspace", "synth-workspace"]
+    }
+  }
+}

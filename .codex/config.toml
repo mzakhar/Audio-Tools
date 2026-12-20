@@ -1,0 +1,5 @@
+# Project-scoped Codex config (loaded when this checkout is a trusted project).
+# Same server as .mcp.json; paths are relative to the repo root Codex starts in.
+[mcp_servers.synth]
+command = "node"
+args = ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "src/mcp/server.js", "--workspace", "synth-workspace"]

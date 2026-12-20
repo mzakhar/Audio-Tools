@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src blob: 'self' http://localhost:*; img-src 'self' data: blob:; media-src 'self' blob: https://cdn.freesound.org; connect-src 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src blob: 'self' http://localhost:*; img-src 'self' data: blob:; media-src 'self' blob: https://cdn.freesound.org; connect-src 'self' http://127.0.0.1:*;">
   <title>SYNTH</title>
   <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -202,6 +202,24 @@
       <div id="controller-learn-list" class="dlg-row"></div>
       <div class="dlg-row"><button id="controller-learn-reset" type="button" class="btn">RESET TO DEFAULTS</button></div>
     </div>
+  </dialog>
+
+  <dialog id="agent-connect-dialog" class="app-dialog" aria-labelledby="agent-connect-title">
+    <div class="dlg-header">
+      <h2 id="agent-connect-title" class="dlg-title">Connect agent</h2>
+      <button type="button" class="btn dlg-close-btn" data-close-dialog="agent-connect-dialog" aria-label="Close Connect agent">✕</button>
+    </div>
+    <form class="dlg-body">
+      <div class="dlg-row">
+        <label class="dlg-label" for="agent-pairing-code">Pairing code</label>
+        <input id="agent-pairing-code" name="code" class="ib-search" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="agent-connect-status" autofocus>
+      </div>
+      <p id="agent-connect-status" class="dlg-note" role="status">Run project_connect to get a pairing code.</p>
+      <div class="dlg-row">
+        <button type="submit" class="btn">Connect</button>
+        <button type="button" class="btn" data-disconnect disabled>Disconnect</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="slice-dialog" class="app-dialog" aria-labelledby="slice-title">

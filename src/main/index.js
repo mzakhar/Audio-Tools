@@ -17,6 +17,7 @@ import { loadFm1Catalog, importFm1Catalog } from './fm1-catalogs.js'
 import { downloadFm1Firmware } from '../shared/fm1-download.js'
 import { createPluginHost } from './plugin-host.js'
 import { existsSync } from 'fs'
+import { startAgentBridge } from './agent-bridge.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const isDev = !!process.env.ELECTRON_RENDERER_URL
@@ -130,6 +131,22 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     createWindow()
+    if (process.env.SYNTH_AGENT_BRIDGE !== '0') {
+      let stop
+      let quitting = false
+      app.once('quit', () => {
+        quitting = true
+        stop?.()
+      })
+      startAgentBridge({
+        getWindow: () => BrowserWindow.getAllWindows()[0],
+        userDataDir: app.getPath('userData'),
+        ipcMain
+      }).then(close => {
+        if (quitting) close()
+        else stop = close
+      }).catch(error => console.warn('Could not start the agent bridge:', error.message))
+    }
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
