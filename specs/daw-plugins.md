@@ -95,8 +95,17 @@ stream and redirects OS fd 1 to stderr so chatty VST3 binaries (e.g., Koala's
   `(path, pluginName)`.
 - **Path authorization**: `src/main/plugin-host.js` only loads `.vst3` binaries
   located within default OS VST3 directories or user-registered plugin folders.
-- **Native GUI**: `openEditor` invokes `plugin.show_editor()` and returns the
-  updated `stateBase64` + `params` snapshot when the user closes the window.
+- **Native GUI & live audio**: `openEditor` starts a real-time `sounddevice`
+  duplex audio stream (selected mic/line input → `plug.process()` → speakers,
+  falling back to output-only) while `plug.show_editor()` is open, and returns
+  the updated `stateBase64` + `params` snapshot when closed. On Windows, a
+  Win32 helper thread centers the JUCE HWND on screen (`x >= 40, y >= 40`) and
+  sets the window title to the plugin name (avoiding JUCE's `Top = -31`
+  off-screen title bar). Audio devices are listed via `listAudioDevices` and
+  configured in the Plugin Manager (`⋯ → Plugins…`). Note: `pedalboard` does
+  not expose a live VST3 `AudioPlayHead`, so plugins with internal sequencers
+  should disable "Sync to Host" to use their own transport, or be sequenced
+  from Synth's Sequencer/Pads/Arrange.
 
 ## UI Integration (`specs/ui-shell.md`)
 
