@@ -2652,7 +2652,7 @@ function linkPads() {
       const kit = kitId && kitFor(kitId, _hot.kits)
       return kit ? padColours(kit, _padsView?.bank ?? 0) : null
     },
-    // Pad i is the same colour in every bank; muted/hasSound follow the bank the view shows.
+    // Pad colours and muted/hasSound patterns both follow the bank the view shows.
     patterns: () => {
       const kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
@@ -2810,13 +2810,14 @@ function initMidi() {
     const midiTracks = _hot.midiTracks
     // A 16-pad controller (SMC-PAD) always plays the bank shown on screen rather
     // than jumping Synth to whichever hardware bank the device was left on.
+    let preRouted = null
     const isSmcPadNote = !detail.trackId && (detail.kind === 'note-on' || detail.kind === 'note-off') &&
       SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel
     if (isSmcPadNote) {
       const rawKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}`
       if (detail.kind === 'note-on') {
-        const targetIds = midiRouteIds(detail, midiTracks)
-        if (targetIds.some(id => _hot.byId.get(id)?.instrument?.type === 'kit')) {
+        preRouted = midiRouteIds(detail, midiTracks)
+        if (preRouted.some(id => _hot.byId.get(id)?.instrument?.type === 'kit')) {
           const mapped = _padBankTracker.on(rawKey, detail.pitch, _padsView?.bank ?? 0)
           if (mapped !== null) detail = { ...detail, pitch: mapped }
         }
@@ -2828,7 +2829,7 @@ function initMidi() {
     // A pads-view hit names its track; the keys keep routing by channel (and device) to the armed one.
     // The trackId suffix keeps a pad hit and a key on the same channel and pitch apart.
     const routeKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}:${detail.trackId ?? ''}`
-    const route = () => (detail.trackId
+    const route = () => preRouted ?? (detail.trackId
       ? (_hot.byId.has(detail.trackId) ? [detail.trackId] : [])
       : midiRouteIds(detail, midiTracks))
     const ids = detail.kind === 'note-off' ? (_soundingRoutes.get(routeKey) || route()) : route()
