@@ -191,6 +191,15 @@ Facts worth not rediscovering:
   `pedalboard`, so plugin stdout debug logs never corrupt JSON-RPC.
 - **Path authorization**: `main/plugin-host.js` only loads `.vst3` paths inside
   default OS VST3 directories or user-added folders. Do not weaken that check.
+- **Native GUI & live editor audio**: `openEditor` runs a real-time
+  `sounddevice` duplex stream (selected mic/line input → `plug.process()` →
+  speakers, falling back to output-only) while `plug.show_editor()` is open,
+  and on Windows automatically centers the JUCE HWND (`x >= 40, y >= 40`) with
+  the plugin's name in the title bar (working around JUCE placing the title bar
+  at `Top = -31`). Because `pedalboard` does not expose a live VST3
+  `AudioPlayHead`, plugins with internal sequencers (like Koala Sampler) must
+  disable "Sync to Host" to run their internal transport, or be sequenced from
+  Synth's Sequencer/Pads/Arrange.
 - **Live param updates**: `withoutFlashId()` in `app.js` omits `params`/`state`
   from plugin rebuild signatures so knob drags push `setParam()` live without
   reloading the plugin; `MixerEngine.syncEffects()` reconciles `track.effects[]`
