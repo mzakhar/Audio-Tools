@@ -56,6 +56,7 @@ import { InstrumentBrowser } from './components/instrument-browser.js'
 import { InstrumentSettings } from './components/instrument-settings.js'
 import { LibraryDialog } from './components/library-dialog.js'
 import { AssistantDialog, applyPlan } from './components/assistant-dialog.js'
+import { createAgentConnectDialog } from './components/agent-connect-dialog.js'
 import { createBridgeHandler } from './agent/bridge-handler.js'
 import ShortcutManager from './shortcuts.js'
 import { applyTheme, savedTheme, THEMES } from './theme.js'
@@ -898,6 +899,7 @@ function renderCommands() {
     // IndexedDB. Dead only when neither backend exists.
     canImportPacks: canImportPacks(),
     assistant: assistantAvailable(),
+    agentConnect: !window.agentBridge,
     fm1Armed: _hot.byId.get(_hot.armedId)?.instrument?.type === 'fm1'
   })
   for (const item of items) {
@@ -946,7 +948,7 @@ function buildAppMenu() {
   menu.innerHTML = ''
   // Ask the model for the full label set; the bar owns transport and the live
   // MIDI token, so those never appear as menu items.
-  const items = commandItems({ mode: 'arrange', projectOpen: true, assistant: assistantAvailable() })
+  const items = commandItems({ mode: 'arrange', projectOpen: true, assistant: assistantAvailable(), agentConnect: !window.agentBridge })
     .filter(item => item.visible && item.group !== 'transport' && item.id !== 'midi-token' && item.id !== 'theme')
 
   let group = null
@@ -3094,9 +3096,13 @@ function initShortcuts() {
 function initUndoRedo() { /* migrated to initShortcuts */ }
 
 // ─── Bootstrap ─────────────────────────────────────────────────────────────
+let agentBridgeHandler
+const registeredAgentBridges = new WeakSet()
+
 function initAgentBridge(bridge) {
-  if (!bridge) return
-  const handle = createBridgeHandler({
+  if (!bridge || registeredAgentBridges.has(bridge)) return
+  registeredAgentBridges.add(bridge)
+  agentBridgeHandler ??= createBridgeHandler({
     store: ProjectStore,
     applyPlan: (plan, store) => applyPlan(plan, store, () => _packCatalog),
     bounce: async options => {
@@ -3114,14 +3120,20 @@ function initAgentBridge(bridge) {
     palettes: Palettes, packs: () => _packCatalog, packFor, sampleStoreFor
   })
   bridge.onRequest(async ({ id, method, params }) => {
+    let reply
     try {
-      if (['renderStems', 'renderMix', 'importAudio', 'loadPads'].includes(method)) await ensureAudio()
-      const result = await handle(method, params)
+      if (['renderStems', 'renderMix', 'importAudio', 'loadPads'].includes(method)) {
+        if (bridge === window.agentBridge) await ensureAudio()
+        // Decoding and offline rendering can run while playback awaits a gesture.
+        else AudioEngine.ensureContext()
+      }
+      const result = await agentBridgeHandler(method, params)
       if (method === 'loadPads') refreshPadLeds()
-      bridge.reply({ id, ok: true, result })
+      reply = { id, ok: true, result }
     } catch (error) {
-      bridge.reply({ id, ok: false, error: error?.message ?? String(error) })
+      reply = { id, ok: false, error: error?.message ?? String(error) }
     }
+    return bridge.reply(reply)
   })
 }
 
@@ -3279,7 +3291,12 @@ function boot() {
     }
   })
   refreshHot()
-  initAgentBridge(window.agentBridge)
+  if (window.agentBridge) initAgentBridge(window.agentBridge)
+  else {
+    const pairing = createAgentConnectDialog({ onConnect: initAgentBridge })
+    COMMANDS['agent-connect'] = pairing.open
+    pairing.resume()
+  }
   refreshPackCatalog().catch(error => console.warn('Could not load instrument packs:', error))
 }
 

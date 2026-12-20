@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:f
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bridgeClient, createProjectTools, projectTools } from '../src/mcp/project-tools.js'
+import { bridgeClient, createProjectTools, projectTools, routedClient } from '../src/mcp/project-tools.js'
 import { createHandler, workspaceContext } from '../src/mcp/server.js'
 
 vi.mock('node:os', async importOriginal => {
@@ -28,7 +28,7 @@ async function withWorkspace(run) {
 describe('MCP project tools', () => {
   it('exports the project tool contract', () => {
     expect(projectTools.map(tool => tool.name)).toEqual([
-      'project_state', 'project_apply_plan', 'project_set_bpm', 'track_add', 'pattern_write',
+      'project_connect', 'project_state', 'project_apply_plan', 'project_set_bpm', 'track_add', 'pattern_write',
       'arrange', 'sample_to_track', 'sample_to_pads', 'render_stems', 'render_mix'
     ])
   })
@@ -170,4 +170,61 @@ describe('MCP project tools', () => {
       'Synth did not answer within 120 s; the change may still have been applied — check project_state before retrying'
     )
   })
+
+  it('prefers Electron over a paired browser', async () => {
+    const electron = vi.fn().mockResolvedValue({ source: 'electron' })
+    const peer = { isConnected: () => true, call: vi.fn() }
+    await expect(routedClient({ electron, peer })('state', {})).resolves.toEqual({ source: 'electron' })
+    expect(electron).toHaveBeenCalledWith('state', {})
+    expect(peer.call).not.toHaveBeenCalled()
+  })
+
+  it('falls back to a paired browser when Electron is unavailable', async () => {
+    const electron = bridgeClient({ readConfig: async () => { throw Object.assign(new Error(), { code: 'ENOENT' }) } })
+    const peer = { isConnected: () => true, call: vi.fn().mockResolvedValue({ source: 'web' }) }
+    await expect(routedClient({ electron, peer })('setBpm', { bpm: 100 })).resolves.toEqual({ source: 'web' })
+    expect(peer.call).toHaveBeenCalledWith('setBpm', { bpm: 100 })
+  })
+
+  it('gives connection instructions when neither transport is reachable', async () => {
+    const electron = bridgeClient({
+      readConfig: async () => ({ port: 23456, token: 'test', pid: process.pid }),
+      fetch: async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }) }
+    })
+    const peer = { isConnected: () => false, call: vi.fn() }
+    await expect(routedClient({ electron, peer })('state')).rejects.toThrow(
+      'Synth is not reachable: start the desktop app, or open Synth in Chrome/Firefox and run project_connect'
+    )
+    expect(peer.call).not.toHaveBeenCalled()
+  })
+
+  it('does not replay a desktop call after an application error', async () => {
+    const electron = vi.fn().mockRejectedValue(new Error('Project call failed'))
+    const peer = { isConnected: () => true, call: vi.fn() }
+    await expect(routedClient({ electron, peer })('setBpm', { bpm: 100 })).rejects.toThrow('Project call failed')
+    expect(peer.call).not.toHaveBeenCalled()
+  })
+
+  it('reports Electron on project_connect when the bridge PID is live', async () => withWorkspace(async ctx => {
+    const config = ctx.resolveOut('agent-bridge.json')
+    vi.stubEnv('SYNTH_BRIDGE_FILE', config)
+    await writeFile(config, JSON.stringify({ port: 23456, token: 'test', pid: process.pid }))
+    const peer = { connect: vi.fn() }
+    const handle = createHandler(createProjectTools(undefined, { peer }), ctx)
+    const request = { id: 1, method: 'tools/call', params: { name: 'project_connect' } }
+    expect((await handle(request)).result.structuredContent).toEqual({ transport: 'electron' })
+    expect(peer.connect).not.toHaveBeenCalled()
+    expect((await handle({ ...request, params: { ...request.params, arguments: { unexpected: true } } })).result.isError).toBe(true)
+  }))
+
+  it('returns the browser pairing code on project_connect when there is no live Electron config', async () => withWorkspace(async ctx => {
+    vi.stubEnv('SYNTH_BRIDGE_FILE', ctx.resolveIn('missing.json'))
+    const peer = { connect: vi.fn().mockResolvedValue({ code: '47811-ABCDE23457', port: 47811, connected: false }) }
+    const tools = createProjectTools(undefined, { peer })
+    await expect(findTool(tools, 'project_connect').run({})).resolves.toEqual({
+      transport: 'web', code: '47811-ABCDE23457', port: 47811,
+      instructions: 'In Synth open ⋯ > Connect agent… and paste this code. Chrome asks once to allow local network access.'
+    })
+    expect(peer.connect).toHaveBeenCalledOnce()
+  }))
 })

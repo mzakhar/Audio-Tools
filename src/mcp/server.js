@@ -5,7 +5,8 @@ import { resolve, relative, isAbsolute, dirname, sep } from 'node:path'
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { sampleTools } from './sample-tools.js'
-import { projectTools } from './project-tools.js'
+import { createProjectTools } from './project-tools.js'
+import { createWebPeer, DEFAULT_ORIGINS } from './web-peer.js'
 
 export const PROTOCOL_VERSION = '2025-06-18'
 
@@ -93,13 +94,32 @@ export function main(argv = process.argv.slice(2)) {
   const workspace = argValue(argv, '--workspace') || process.env.SYNTH_MCP_WORKSPACE || 'synth-workspace'
   const ctx = workspaceContext(workspace)
   mkdirSync(ctx.workspace, { recursive: true })
-  const handle = createHandler([...sampleTools, ...projectTools], ctx)
+  const origins = new Set(DEFAULT_ORIGINS)
+  for (const origin of (process.env.SYNTH_MCP_ORIGINS ?? '').split(',')) {
+    if (origin.trim()) origins.add(origin.trim())
+  }
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== '--allow-origin') continue
+    const origin = argv[++i]?.trim()
+    if (!origin || origin.startsWith('--')) throw new Error('--allow-origin requires an origin')
+    origins.add(origin)
+  }
+  const peer = createWebPeer({ origins })
+  const handle = createHandler([...sampleTools, ...createProjectTools(undefined, { peer })], ctx)
   const write = (obj) => { if (obj) process.stdout.write(JSON.stringify(obj) + '\n') }
-  createInterface({ input: process.stdin }).on('line', async (line) => {
+  let closed = false
+  const input = createInterface({ input: process.stdin })
+  input.on('close', () => {
+    closed = true
+    peer.close()
+  })
+  input.on('line', async (line) => {
     if (!line.trim()) return
     let msg
     try { msg = JSON.parse(line) } catch { return write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }) }
     write(await handle(msg))
+    // A connect already awaiting the Electron config check can bind after EOF.
+    if (closed) peer.close()
   })
 }
 

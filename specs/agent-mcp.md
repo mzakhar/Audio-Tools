@@ -31,24 +31,24 @@ agent ──stdio MCP──▶ src/mcp/server.js  (plain Node, no Electron)
                        ├─ sample tools ──▶ src/shared/sample-lab/*  (pure PCM DSP, WAV in/out)
                        │                    files live in the workspace folder
                        │
-                       └─ project tools ─HTTP 127.0.0.1 + bearer token─▶ Electron main
-                                              (src/main/agent-bridge.js)
-                                                   │ webContents.send / ipcMain reply
-                                                   ▼
-                                          renderer agent-bridge handler
-                                          (ProjectStore, TimelinePlayer.bounce)
+                       └─ project tools ─┬─ Electron loopback bridge → IPC ───────┐
+                                        └─ MCP loopback peer ← browser polling ─┤
+                                                                               ▼
+                                                                 renderer bridge handler
+                                                           (ProjectStore, TimelinePlayer.bounce)
 ```
 
 Two tiers on purpose:
 
 - **Sample tools run headless.** They need no running app, no Web Audio. Pure
   functions over `Float32Array` channels, testable in vitest, usable from CI.
-- **Project tools need the running Electron app.** Synth voices are Web Audio
+- **Project tools need a running Synth instance.** Synth voices are Web Audio
   graphs; only the renderer can render them (`OfflineAudioContext`). The bridge
   is a thin relay; logic that can be pure (step strings, arrangement layout)
   lives in `src/shared/agent/` and runs in the MCP process.
 
-The web/LAN build has no bridge. Sample tools still work against any folder.
+Project tools prefer Electron and can use a paired web or LAN tab. Sample tools
+still work against any folder.
 
 ## Running it
 
@@ -138,6 +138,7 @@ agent did.
 
 | Tool | Does |
 |---|---|
+| `project_connect` | Select the live desktop bridge or generate a pairing code for a browser tab |
 | `project_state` | bpm, time signature, tracks (id, name, type, instrument, clips, patterns), kits (slots), via `buildDigest` |
 | `project_apply_plan` | the DAW-assistant plan vocabulary (`specs/daw-assistant.md`), validated by `validatePlan`, applied by `applyPlan` |
 | `project_set_bpm` | tempo |
@@ -187,6 +188,7 @@ src/shared/agent/patterns.js        step strings → notes, arrangement layout (
 src/mcp/server.js                   stdio JSON-RPC MCP (no SDK: newline-delimited JSON-RPC 2.0)
 src/mcp/sample-tools.js             sample tool table
 src/mcp/project-tools.js            project tool table + bridge client
+src/mcp/web-peer.js                 MCP loopback listener for paired browser tabs
 src/main/agent-bridge.js            127.0.0.1 HTTP relay → renderer
 src/renderer/js/agent/bridge-handler.js   renderer methods over ProjectStore / bounce
 ```
@@ -195,31 +197,25 @@ No new npm dependency. The MCP protocol surface used (initialize, tools/list,
 tools/call, ping) is small enough to own; the SDK would add zod and transport
 layers for nothing we use.
 
-## Web bridge (planned)
+## Web bridge
 
-Goal: project tools work against Synth open in a browser tab (`https://synth.zakharhome.org`,
-`http://themachine/synth/`, local dev), not only the Electron app. Sample tools already
-work with no app at all.
+Project tools can pair with Synth open in a browser tab, including
+`https://synth.zakharhome.org`, `http://themachine/synth/`, and local development.
 
 ### Why the Electron bridge cannot be reused
 
 The Electron bridge is a server inside the app. A browser tab cannot listen, so the
 direction flips: the **MCP process listens on loopback and the page connects out to it**.
-The renderer half needs no new logic: `createBridgeHandler` is transport-free and
-`initAgentBridge(bridge)` (`src/renderer/js/app.js:3075`) only needs an object with
-`onRequest(fn)` and `reply(msg)`. Payloads are already JSON with base64 WAV.
+The renderer reuses `createBridgeHandler` through `initAgentBridge(bridge)` in
+`src/renderer/js/app.js`. Each transport supplies `onRequest(fn)` and `reply(msg)`.
+Payloads are JSON with base64 WAV.
 
-### Transport: HTTP long-poll, not WebSocket
+### HTTP long-polling
 
-| | Long-poll over `fetch` | WebSocket |
-|---|---|---|
-| Server code | `node:http`, ~60 lines | hand-rolled RFC 6455 framing (no `ws` dependency allowed) |
-| Origin check | CORS preflight against an exact allowlist | `Origin` header on the upgrade |
-| Chrome LNA prompt | yes, once per site | yes, once per site |
-
-Long-poll wins on code size. The page holds `GET /next` (25 s, `204` when idle), runs the
-request through the existing handler, and answers with `POST /reply`. Calls stay
-one-at-a-time per page, which is what agents do anyway.
+The page holds `GET /next` for up to 25 seconds and polls again after an idle `204`.
+It runs one call at a time through the existing handler and sends the result with
+`POST /reply`. A newer pending poll replaces the older one with `409`. On a network
+failure the tab retries with exponential backoff from one to ten seconds.
 
 ### Pairing and security
 
@@ -227,21 +223,24 @@ The page cannot read `agent-bridge.json`, so the token reaches it by hand:
 
 1. Agent calls `project_connect`. With no live Electron bridge, the MCP process binds the
    first free port in **47811–47820** on `127.0.0.1` and returns a pairing code
-   `<port>-<token>` (token: 10 chars base32, regenerated per MCP process).
+   `<port>-<token>`. Each call generates a fresh ten-character base32 token,
+   invalidates the old pairing and rejects its pending calls.
 2. User pastes the code into **Connect agent…** (native `<dialog>` on the `⋯` menu, hidden
-   in Electron). The page stores it in `sessionStorage` and starts polling.
+   in Electron). The page stores it in `sessionStorage` and resumes after reload.
+   Disconnect clears the saved code and stops polling.
 3. Chrome shows its Local Network Access prompt once per site; the user allows it.
 
 Checks on every request (pure `checkPeerRequest`, unit-tested like `checkRequest`):
 
 - `Host` is `127.0.0.1:<port>` (blocks DNS rebinding).
-- `Origin` is in an exact allowlist: `https://synth.zakharhome.org`, `http://themachine`,
-  `http://192.168.1.3`, `http://localhost:5173`; extend with `--allow-origin` /
-  `SYNTH_MCP_ORIGINS`. Never `*`, never reflected. A missing `Origin` is refused, so
-  non-browser clients use the Electron bridge or nothing.
+- `Origin` is in an exact allowlist with `https://synth.zakharhome.org`, `http://themachine`,
+  `http://192.168.1.3`, `http://localhost:5173`, and `http://localhost:4173`. Extend it with
+  repeatable `--allow-origin` flags or a comma-separated `SYNTH_MCP_ORIGINS` value.
+  CORS echoes only exact allowlisted origins. Missing origins, unknown origins, and `*` are refused.
 - Bearer token, timing-safe; five bad tokens close the listener until `project_connect`
   runs again.
-- Same 64 MB body cap and 120 s call timeout as the Electron bridge.
+- The listener enforces the 64 MiB reply cap during upload and gives calls 120 seconds.
+  The MCP server closes the listener when stdin ends.
 
 The Electron bridge keeps its rules (no CORS, `Origin` rejected). This is a separate
 listener in the MCP process with the opposite `Origin` rule, on purpose: its only clients
@@ -281,18 +280,18 @@ src/mcp/web-peer.js                          listener, checkPeerRequest (pure), 
 src/mcp/project-tools.js                     transport routing, project_connect tool
 src/renderer/js/agent/web-transport.js       createWebBridge({ port, token, fetch }) -> { onRequest, reply, close }
 src/renderer/js/components/agent-connect-dialog.js   paste code, show status
-src/renderer/js/app.js                       initAgentBridge(window.agentBridge ?? web bridge)
+src/renderer/js/app.js                       attach desktop or browser transport to the shared handler
 src/renderer/index.html                      CSP connect-src
 tests/mcp-web-peer.test.js, tests/agent-web-transport.test.js
 ```
 
 ### Verify
 
-- Unit: `checkPeerRequest` table (host, origin, token, lockout, size); long-poll round trip
-  with a fake fetch; routing prefers Electron over a paired page.
-- Local: `npm run build`, serve `out/renderer` on `localhost`, pair, run the same chain the
-  Electron end-to-end run used (track_add, pattern_write, arrange, sample_to_pads,
-  render_stems, render_mix).
+- Automated tests cover the request checks, real HTTP polling and reply handling,
+  lockout, body limits, the browser poll loop, and Electron-first routing.
+- Local: verified in Edge against a served `out/renderer` and the MCP process.
+  Ran `track_add`, `pattern_write`, `arrange`, `sample_to_pads`, `render_stems`, and
+  `render_mix`, then verified pairing after reload, Disconnect, and shutdown on stdin EOF.
 - Hosted: after a fleet deploy, pair from `https://synth.zakharhome.org` in Chrome, accept
   the LNA prompt, repeat one render.
 
@@ -306,4 +305,4 @@ tests/mcp-web-peer.test.js, tests/agent-web-transport.test.js
 | 3 | transport (play/stop/loop region) over the bridge | deferred — render covers the agent's need to hear results |
 | 4 | per-stem mixer/FX in bounce | deferred — needs bounce to build the mixer graph offline |
 | 5 | ML stem separation (Demucs-class) | deferred — needs a model runtime; out of the no-dependency budget |
-| 6 | web bridge: project tools from a browser tab (see Web bridge) | planned |
+| 6 | web bridge: project tools from a browser tab (see Web bridge) | shipped |

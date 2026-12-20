@@ -215,6 +215,8 @@ running Electron app through `src/main/agent-bridge.js` (127.0.0.1, bearer
 token in `<userData>/agent-bridge.json`, Origin/Host rejected) and
 `src/renderer/js/agent/bridge-handler.js`; each mutation is one
 `dispatchBatch`. Do not add CORS to the bridge or relax its checks.
+The browser peer in `src/mcp/web-peer.js` checks loopback Host, an exact origin
+allowlist, and a pairing token. Never allow `*` or reflect unrecognized origins.
 
 ### UI shell and instrument selection
 
@@ -271,10 +273,10 @@ velocity, flam/shuffle dropped).
 the `zakharhome.org` host. Never let a secure-context-only API sit on the
 critical path of core audio.
 
-**CSP:** `src/renderer/index.html:6` — `connect-src 'self'` (same-origin only),
+**CSP:** `src/renderer/index.html:6` — `connect-src 'self' http://127.0.0.1:*`,
 `media-src` also allows `https://cdn.freesound.org`, `worker-src` allows
-`http://localhost:*`. No cross-origin fetches; anything that would need one is a
-deliberate, reviewed change.
+`http://localhost:*`. The browser agent peer uses the loopback exception.
+Additional cross-origin fetches require a deliberate, reviewed change.
 
 **Styling:** `style.css` is an `@import` manifest; CSS lives per surface in
 `src/renderer/styles/` (keep the import order — it is the cascade). Every colour

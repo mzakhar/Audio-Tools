@@ -2,6 +2,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { layoutArrangement, resolveTrack, rowNote, stepsToNotes } from '../shared/agent/patterns.js'
+import { CALL_TIMEOUT, createWebPeer } from './web-peer.js'
 
 const NOT_RUNNING = 'Synth is not running (start the desktop app; the bridge is Electron-only)'
 
@@ -26,25 +27,32 @@ async function readBridgeConfig() {
   return readFile(newest.path, 'utf8')
 }
 
+async function electronLive(readConfig = readBridgeConfig) {
+  let config
+  try { config = await readConfig() }
+  catch (error) {
+    if (error?.code === 'ENOENT' || error?.message === NOT_RUNNING) return null
+    throw error
+  }
+  if (typeof config === 'string' || Buffer.isBuffer(config)) config = JSON.parse(String(config))
+  const { port, token, pid } = config ?? {}
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !token ||
+      !Number.isInteger(pid) || pid < 1 || pid > 0x7FFFFFFF) {
+    throw new Error('Invalid Synth bridge configuration')
+  }
+  try { process.kill(pid, 0) }
+  catch (error) {
+    if (error?.code === 'ESRCH') return null
+    if (error?.code !== 'EPERM') throw error
+  }
+  return { port, token }
+}
+
 export function bridgeClient({ readConfig = readBridgeConfig, fetch = globalThis.fetch } = {}) {
   return async (method, params = {}) => {
-    let config
-    try { config = await readConfig() }
-    catch (error) {
-      if (error?.code === 'ENOENT') throw new Error(NOT_RUNNING)
-      throw error
-    }
-    if (typeof config === 'string' || Buffer.isBuffer(config)) config = JSON.parse(String(config))
-    const { port, token, pid } = config ?? {}
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !token ||
-        !Number.isInteger(pid) || pid < 1 || pid > 0x7FFFFFFF) {
-      throw new Error('Invalid Synth bridge configuration')
-    }
-    try { process.kill(pid, 0) }
-    catch (error) {
-      if (error?.code === 'ESRCH') throw new Error(NOT_RUNNING)
-      if (error?.code !== 'EPERM') throw error
-    }
+    const config = await electronLive(readConfig)
+    if (!config) throw new Error(NOT_RUNNING)
+    const { port, token } = config
     let response
     try {
       response = await fetch(`http://127.0.0.1:${port}/call`, {
@@ -57,13 +65,29 @@ export function bridgeClient({ readConfig = readBridgeConfig, fetch = globalThis
       if (error?.code === 'ECONNREFUSED' || error?.cause?.code === 'ECONNREFUSED') throw new Error(NOT_RUNNING)
       throw error
     }
-    if (response.status === 504) {
-      throw new Error('Synth did not answer within 120 s; the change may still have been applied — check project_state before retrying')
-    }
+    if (response.status === 504) throw new Error(CALL_TIMEOUT)
     const body = await response.json()
     if (!response.ok || !body.ok) throw new Error(body.error || `Synth bridge returned HTTP ${response.status}`)
     return body.result
   }
+}
+
+export function routedClient({ electron = bridgeClient(), peer } = {}) {
+  return async (method, params) => {
+    try { return await electron(method, params) }
+    catch (error) {
+      if (error?.message !== NOT_RUNNING) throw error
+      if (peer?.isConnected()) return peer.call(method, params)
+      throw new Error('Synth is not reachable: start the desktop app, or open Synth in Chrome/Firefox and run project_connect')
+    }
+  }
+}
+
+let defaultPeer
+const lazyPeer = {
+  isConnected: () => defaultPeer?.isConnected(),
+  call: (method, params) => defaultPeer.call(method, params),
+  connect: () => (defaultPeer ??= createWebPeer()).connect()
 }
 
 const string = { type: 'string' }
@@ -91,9 +115,19 @@ function safeTrackName(name) {
   return safe || 'track'
 }
 
-export function createProjectTools(call = bridgeClient()) {
+export function createProjectTools(call, { peer = lazyPeer } = {}) {
+  call ??= routedClient({ peer })
   const tool = (name, description, inputSchema, run) => ({ name, description, inputSchema, run })
   return [
+    tool('project_connect', 'Connect to Synth Desktop or get a pairing code for a Synth browser tab.',
+      { ...object({}), additionalProperties: false }, async () => {
+        if (await electronLive()) return { transport: 'electron' }
+        const { code, port } = await peer.connect()
+        return {
+          transport: 'web', code, port,
+          instructions: 'In Synth open ⋯ > Connect agent… and paste this code. Chrome asks once to allow local network access.'
+        }
+      }),
     tool('project_state', 'Read the open Synth project, including tempo, tracks, patterns, and kits.', object({}),
       () => call('state')),
     tool('project_apply_plan', 'Validate and apply a DAW-assistant plan as one undo step.',
