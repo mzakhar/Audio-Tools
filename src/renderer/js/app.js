@@ -1741,7 +1741,7 @@ function renderPluginPanel(panel, instrument, trackId) {
       guiBtn.disabled = true
       guiBtn.textContent = 'Editor Open…'
       try {
-        const snap = await entry.inst.openEditor()
+        const snap = await entry.inst.openEditor(defaultPluginRegistry.audioConfig())
         if (snap) ProjectStore.dispatch(SetPluginState(trackId, snap.stateBase64, snap.params))
       } finally {
         guiBtn.disabled = false
@@ -3123,7 +3123,7 @@ function boot() {
       const track = ProjectStore.getState().tracks.find(t => t.id === trackId)
       if (!track) return null
       await ensureAudio()
-      return liveEntryFor(track)?.inst?.openEditor?.() ?? null
+      return liveEntryFor(track)?.inst?.openEditor?.(defaultPluginRegistry.audioConfig()) ?? null
     },
   })
   _instrumentBrowser = new InstrumentBrowser({

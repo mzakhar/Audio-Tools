@@ -33,6 +33,13 @@ except Exception as exc:  # pragma: no cover
     VST3Plugin = None
     _PEDALBOARD_ERROR = str(exc)
 
+try:
+    import sounddevice as sd
+    _SD_ERROR = None
+except Exception as exc:  # pragma: no cover
+    sd = None
+    _SD_ERROR = str(exc)
+
 _INSTANCES = {}
 
 
@@ -134,7 +141,66 @@ def _handle_ping(_params):
         "ok": _PEDALBOARD_ERROR is None,
         "backend": "pedalboard",
         "version": getattr(pedalboard, "__version__", None) if pedalboard else None,
+        "liveAudio": sd is not None,
         "error": _PEDALBOARD_ERROR,
+    }
+
+
+def _handle_list_audio_devices(_params):
+    if sd is None:
+        return {
+            "available": False,
+            "error": _SD_ERROR or "sounddevice not installed",
+            "inputs": [],
+            "outputs": [],
+            "defaultInputId": None,
+            "defaultOutputId": None,
+        }
+    try:
+        defaults = sd.default.device
+        default_in = int(defaults[0]) if defaults and defaults[0] is not None and defaults[0] >= 0 else None
+        default_out = int(defaults[1]) if defaults and defaults[1] is not None and defaults[1] >= 0 else None
+    except Exception:
+        default_in = None
+        default_out = None
+
+    inputs = []
+    outputs = []
+    for idx, dev in enumerate(sd.query_devices()):
+        try:
+            host_api = sd.query_hostapis(dev["hostapi"])["name"]
+        except Exception:
+            host_api = ""
+        # On Windows, keep MME & WASAPI (skip DirectSound/WDM-KS duplicates for a clean picker)
+        if sys.platform == "win32" and host_api and ("WASAPI" not in host_api and "MME" not in host_api):
+            continue
+        name = str(dev.get("name") or f"Device {idx}")
+        sr = float(dev.get("default_samplerate") or 44100.0)
+        if dev.get("max_input_channels", 0) > 0:
+            inputs.append({
+                "id": idx,
+                "name": name,
+                "hostApi": host_api,
+                "channels": int(dev["max_input_channels"]),
+                "sampleRate": sr,
+                "isDefault": idx == default_in,
+            })
+        if dev.get("max_output_channels", 0) > 0:
+            outputs.append({
+                "id": idx,
+                "name": name,
+                "hostApi": host_api,
+                "channels": int(dev["max_output_channels"]),
+                "sampleRate": sr,
+                "isDefault": idx == default_out,
+            })
+    return {
+        "available": True,
+        "error": None,
+        "inputs": inputs,
+        "outputs": outputs,
+        "defaultInputId": default_in,
+        "defaultOutputId": default_out,
     }
 
 
@@ -311,6 +377,127 @@ def _ensure_editor_window_visible_win32(title, stop_event):
         time.sleep(0.05)
 
 
+def _start_live_audio_stream(plug, params):
+    """
+    Start a real-time sounddevice stream feeding audio into/out of `plug` while
+    its native editor window is open. Falls back from duplex (mic+speakers) to
+    output-only if no input device is available or input opening fails.
+    """
+    if sd is None or np is None:
+        return None, {"active": False, "error": _SD_ERROR or "sounddevice not installed"}
+
+    enable_input = params.get("enableInput", True)
+    req_in = params.get("inputDeviceId")
+    req_out = params.get("outputDeviceId")
+    if req_in == "none":
+        enable_input = False
+        req_in = None
+    in_dev = int(req_in) if req_in is not None and str(req_in).lstrip("-").isdigit() else None
+    out_dev = int(req_out) if req_out is not None and str(req_out).lstrip("-").isdigit() else None
+
+    def _dev_info(dev_id, kind):
+        try:
+            if dev_id is not None:
+                return dev_id, sd.query_devices(dev_id, kind)
+            defaults = sd.default.device
+            d_idx = int(defaults[0 if kind == "input" else 1])
+            if d_idx >= 0:
+                return d_idx, sd.query_devices(d_idx, kind)
+        except Exception:
+            pass
+        return None, None
+
+    out_idx, out_info = _dev_info(out_dev, "output")
+    if out_info is None:
+        return None, {"active": False, "error": "No audio output device available"}
+
+    out_ch = min(2, max(1, int(out_info.get("max_output_channels", 2))))
+    sr = float(out_info.get("default_samplerate") or 44100.0)
+    blocksize = 512
+
+    in_idx, in_info = _dev_info(in_dev, "input") if enable_input else (None, None)
+
+    # Try full duplex (live mic/line input -> plugin -> speakers) when plugin accepts audio
+    if enable_input and in_info is not None and getattr(plug, "is_effect", False):
+        in_ch = min(2, max(1, int(in_info.get("max_input_channels", 1))))
+        in_sr = float(in_info.get("default_samplerate") or sr)
+        stream_sr = sr if abs(sr - in_sr) < 1 else 44100.0
+
+        def _duplex_cb(indata, outdata, frames, _time_info, _status):
+            try:
+                if indata.shape[1] == 1:
+                    stereo = np.vstack([indata[:, 0], indata[:, 0]]).astype(np.float32, copy=False)
+                else:
+                    stereo = np.ascontiguousarray(indata[:, :2].T, dtype=np.float32)
+                res = plug.process(stereo, stream_sr, reset=False)
+                outdata[:, 0] = res[0]
+                if outdata.shape[1] > 1:
+                    outdata[:, 1] = res[1] if res.shape[0] > 1 else res[0]
+            except Exception:
+                outdata.fill(0)
+
+        try:
+            stream = sd.Stream(
+                device=(in_idx, out_idx),
+                samplerate=stream_sr,
+                blocksize=blocksize,
+                channels=(in_ch, out_ch),
+                dtype="float32",
+                callback=_duplex_cb,
+            )
+            stream.start()
+            return stream, {
+                "active": True,
+                "mode": "duplex",
+                "sampleRate": stream_sr,
+                "inputDevice": in_info.get("name"),
+                "outputDevice": out_info.get("name"),
+            }
+        except Exception:
+            pass  # Fall through to output-only stream
+
+    # Output-only real-time stream (pads/keys inside plugin GUI are heard live)
+    silence = np.zeros((2, blocksize), dtype=np.float32)
+
+    def _out_cb(outdata, frames, _time_info, _status):
+        try:
+            if getattr(plug, "is_effect", False):
+                buf = silence if frames == blocksize else np.zeros((2, frames), dtype=np.float32)
+                res = plug.process(buf, sr, reset=False)
+            else:
+                res = plug([], duration=frames / sr, sample_rate=sr, reset=False)
+                if res.ndim == 1:
+                    res = np.vstack([res, res])
+            n = min(frames, res.shape[1])
+            outdata[:n, 0] = res[0, :n]
+            if outdata.shape[1] > 1:
+                outdata[:n, 1] = res[1, :n] if res.shape[0] > 1 else res[0, :n]
+            if n < frames:
+                outdata[n:].fill(0)
+        except Exception:
+            outdata.fill(0)
+
+    try:
+        stream = sd.OutputStream(
+            device=out_idx,
+            samplerate=sr,
+            blocksize=blocksize,
+            channels=out_ch,
+            dtype="float32",
+            callback=_out_cb,
+        )
+        stream.start()
+        return stream, {
+            "active": True,
+            "mode": "output-only",
+            "sampleRate": sr,
+            "inputDevice": None,
+            "outputDevice": out_info.get("name"),
+        }
+    except Exception as exc:
+        return None, {"active": False, "error": str(exc)}
+
+
 def _handle_open_editor(params):
     plug = _INSTANCES.get(str(params["instanceId"]))
     if plug is None:
@@ -325,9 +512,16 @@ def _handle_open_editor(params):
             daemon=True,
         )
         helper.start()
+    stream, live_info = _start_live_audio_stream(plug, params)
     try:
         plug.show_editor()
     finally:
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
         stop_event.set()
         if helper is not None:
             helper.join(timeout=0.2)
@@ -335,6 +529,7 @@ def _handle_open_editor(params):
     return {
         "stateBase64": base64.b64encode(raw).decode("ascii") if raw else None,
         "params": _snapshot_params(plug),
+        "liveAudio": live_info,
     }
 
 
@@ -389,6 +584,7 @@ def _handle_process_effect(params):
 
 _HANDLERS = {
     "ping": _handle_ping,
+    "listAudioDevices": _handle_list_audio_devices,
     "scan": _handle_scan,
     "load": _handle_load,
     "unload": _handle_unload,

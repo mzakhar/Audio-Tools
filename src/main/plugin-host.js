@@ -179,9 +179,17 @@ export function createPluginHost({
     async available() {
       try {
         const res = await call('ping')
-        return { available: Boolean(res?.ok), backend: res?.backend || 'pedalboard', version: res?.version || null, error: res?.error || null }
+        return { available: Boolean(res?.ok), backend: res?.backend || 'pedalboard', version: res?.version || null, liveAudio: Boolean(res?.liveAudio), error: res?.error || null }
       } catch (err) {
-        return { available: false, backend: 'pedalboard', version: null, error: err.message }
+        return { available: false, backend: 'pedalboard', version: null, liveAudio: false, error: err.message }
+      }
+    },
+
+    async listAudioDevices() {
+      try {
+        return await call('listAudioDevices')
+      } catch (err) {
+        return { available: false, error: err.message, inputs: [], outputs: [], defaultInputId: null, defaultOutputId: null }
       }
     },
 
@@ -252,8 +260,8 @@ export function createPluginHost({
       return call('setState', { instanceId, stateBase64 })
     },
 
-    async openEditor(instanceId) {
-      return call('openEditor', { instanceId })
+    async openEditor(instanceId, opts = {}) {
+      return call('openEditor', { instanceId, ...(opts || {}) })
     },
 
     async renderInstrument(opts) {

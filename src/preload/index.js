@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('fm1Firmware', {
 
 contextBridge.exposeInMainWorld('dawPlugins', {
   available: () => ipcRenderer.invoke('dawPlugins:available'),
+  listAudioDevices: () => ipcRenderer.invoke('dawPlugins:listAudioDevices'),
   listFolders: () => ipcRenderer.invoke('dawPlugins:listFolders'),
   addFolder: () => ipcRenderer.invoke('dawPlugins:addFolder'),
   removeFolder: folderPath => ipcRenderer.invoke('dawPlugins:removeFolder', folderPath),
@@ -72,7 +73,7 @@ contextBridge.exposeInMainWorld('dawPlugins', {
   setParam: (instanceId, paramId, value) => ipcRenderer.invoke('dawPlugins:setParam', instanceId, paramId, value),
   getState: instanceId => ipcRenderer.invoke('dawPlugins:getState', instanceId),
   setState: (instanceId, stateBase64) => ipcRenderer.invoke('dawPlugins:setState', instanceId, stateBase64),
-  openEditor: instanceId => ipcRenderer.invoke('dawPlugins:openEditor', instanceId),
+  openEditor: (instanceId, opts) => ipcRenderer.invoke('dawPlugins:openEditor', instanceId, opts),
   renderInstrument: opts => ipcRenderer.invoke('dawPlugins:renderInstrument', opts),
   processEffect: opts => ipcRenderer.invoke('dawPlugins:processEffect', opts),
 })
