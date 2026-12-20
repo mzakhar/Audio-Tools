@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { SMC_PAD } from '../src/renderer/js/pads/profiles/smc-pad.js'
-import { resolve, knobDelta, learnKey, bankOf, padOf } from '../src/renderer/js/pads/profile.js'
+import { resolve, knobDelta, learnKey, bankOf, padOf, padNoteForBank, createPadBankTracker } from '../src/renderer/js/pads/profile.js'
 
 const cc = (controller, value, channel = 0) => ({ kind: 'cc', channel, controller, value })
 const on = (pitch, velocity = 90, channel = 9) => ({ kind: 'note-on', channel, pitch, velocity })
@@ -75,5 +75,42 @@ describe('unbinding defaults', () => {
     expect(resolve(cc(26, 127), SMC_PAD, { 'cc:0:26': null })).toBeNull()
     expect(resolve(cc(36, 10), SMC_PAD, { 'cc:0:36': null })).toBeNull()
     expect(resolve(cc(27, 127), SMC_PAD, { 'cc:0:26': null }).action).toBe('repeat')
+  })
+})
+
+describe('padNoteForBank and createPadBankTracker', () => {
+  it('maps any hardware bank onto pad 0..15 of the shown screen bank', () => {
+    // Hardware bank 3 (68..83) and bank 4 (84..99) play Bank A (36..51) when screen is on Bank A.
+    expect(padNoteForBank(68, 0)).toBe(36)
+    expect(padNoteForBank(83, 0)).toBe(51)
+    expect(padNoteForBank(84, 0)).toBe(36)
+    expect(padNoteForBank(99, 0)).toBe(51)
+    // Hardware bank 1 (36..51) or bank 3 (68..83) play Bank B (52..67) when screen is on Bank B.
+    expect(padNoteForBank(36, 1)).toBe(52)
+    expect(padNoteForBank(68, 1)).toBe(52)
+    expect(padNoteForBank(69, 2)).toBe(69)
+    expect(padNoteForBank(36, 3)).toBe(84)
+    // User-preset raw notes (20..35) without SysEx also align to pad 0..15.
+    expect(padNoteForBank(20, 0)).toBe(36)
+    expect(padNoteForBank(35, 1)).toBe(67)
+    // Clamps bank to 0..3 and rejects invalid MIDI notes.
+    expect(padNoteForBank(68, -1)).toBe(36)
+    expect(padNoteForBank(68, 9)).toBe(84)
+    expect(padNoteForBank(-1, 0)).toBeNull()
+    expect(padNoteForBank(128, 0)).toBeNull()
+  })
+
+  it('releases the exact mapped pitch across a mid-hold bank switch', () => {
+    const tracker = createPadBankTracker()
+    expect(tracker.on('smc-pad:9:68', 68, 0)).toBe(36)
+    // Bank changes on screen to B before release: off() still returns 36.
+    expect(tracker.off('smc-pad:9:68')).toBe(36)
+    expect(tracker.off('smc-pad:9:68')).toBeNull()
+    // Prefix drop clears only the disconnected device.
+    tracker.on('smc-pad:9:68', 68, 1)
+    tracker.on('other:9:36', 36, 0)
+    tracker.dropPrefix('smc-pad:')
+    expect(tracker.off('smc-pad:9:68')).toBeNull()
+    expect(tracker.off('other:9:36')).toBe(36)
   })
 })

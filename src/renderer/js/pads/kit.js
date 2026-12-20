@@ -125,7 +125,8 @@ const VOICE_RGB = {
   instrument: [255, 120, 200]
 }
 
-/** Colour of each of the 16 pads (pad i plays note 36 + i); null where a pad has no voice. */
-export function padColours(kit) {
-  return Array.from({ length: 16 }, (_, i) => VOICE_RGB[kit.slots[36 + i]?.voice] ?? null)
+/** Colour of each of the 16 pads in `bank` (0..3, pad i plays note 36 + 16*bank + i); null where empty. */
+export function padColours(kit, bank = 0) {
+  const base = 36 + 16 * Math.min(3, Math.max(0, Math.round(bank) || 0))
+  return Array.from({ length: 16 }, (_, i) => VOICE_RGB[kit.slots[base + i]?.voice] ?? null)
 }
