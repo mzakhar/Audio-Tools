@@ -10,6 +10,36 @@ export function padOf(note) {
   return bankOf(note) === null ? null : (note - 36) % 16
 }
 
+/** Map any pad controller note (any hardware bank) onto pad 0..15 of the shown bank (0..3). */
+export function padNoteForBank(note, bank = 0) {
+  if (!Number.isInteger(note) || note < 0 || note > 127) return null
+  const b = Math.min(3, Math.max(0, Math.round(bank) || 0))
+  const pad = ((note - 36) % 16 + 16) % 16
+  return 36 + 16 * b + pad
+}
+
+/** Tracks remapped pitches for held pads so a note-off matches its note-on across bank changes. */
+export function createPadBankTracker() {
+  const held = new Map()
+  return {
+    on(key, rawPitch, bank) {
+      const mapped = padNoteForBank(rawPitch, bank)
+      if (mapped !== null) held.set(key, mapped)
+      return mapped
+    },
+    off(key) {
+      if (!held.has(key)) return null
+      const mapped = held.get(key)
+      held.delete(key)
+      return mapped
+    },
+    dropPrefix(prefix) {
+      for (const k of [...held.keys()]) if (k.startsWith(prefix)) held.delete(k)
+    },
+    clear() { held.clear() }
+  }
+}
+
 /** Stable key for learn/overrides: 'cc:<ch>:<cc>' | 'note:<ch>:<note>' | null. */
 export function learnKey(event) {
   if (!event) return null

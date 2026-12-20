@@ -79,6 +79,13 @@ describe('note map and paint plan', () => {
   it('every default kit pad has a colour', () => {
     expect(padColours(kitFor(DEFAULT_KIT_ID)).every(Boolean)).toBe(true)
   })
+  it('padColours reads slots from the requested bank', () => {
+    const kit = { slots: { 36: { voice: 'bd' }, 52: { voice: 'sd' }, 69: { voice: 'ch' } } }
+    expect(padColours(kit, 0)[0]).toEqual([255, 0, 0])
+    expect(padColours(kit, 1)[0]).toEqual([255, 80, 0])
+    expect(padColours(kit, 1)[1]).toBeNull()
+    expect(padColours(kit, 2)[1]).toEqual([255, 200, 0])
+  })
 })
 
 /** A fake device answering over the real codec: region 4 + region 5 memory. */

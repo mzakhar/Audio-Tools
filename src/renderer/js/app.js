@@ -43,7 +43,7 @@ import { REPEAT_RATES } from './pads/repeat.js'
 import { createLedMirror } from './pads/led-mirror.js'
 import { createControllerRouter } from './pads/controller-router.js'
 import { createControllerLearn, loadOverrides, safeStorage } from './components/controller-learn-dialog.js'
-import { padOf } from './pads/profile.js'
+import { padOf, createPadBankTracker } from './pads/profile.js'
 import { SMC_PAD } from './pads/profiles/smc-pad.js'
 import { shapeHit } from './pads/hit-shape.js'
 import { PianoRoll } from './components/piano-roll.js'
@@ -157,6 +157,7 @@ let _holdState                        // sustain-pedal state, one shared object,
 // `${channel}:${pitch}` → trackId[]. A note-off must reach whatever played the
 // note-on: arming another track mid-hold would otherwise strand the voice.
 const _soundingRoutes = new Map()
+const _padBankTracker = createPadBankTracker()
 const _sampleStores = new WeakMap()
 
 function packFor(packId, version) {
@@ -1253,6 +1254,7 @@ function stopPadsLoop() {
 /** A project was replaced (new/open): the pass and the running loop belong to the old one. */
 function resetPadsForNewProject() {
   _padsKeyVoices.clear()
+  _padBankTracker.clear()
   _loopPlayer?.stop({ discardSwitch: true })
   _padsSession?.discard()
   _padsView?.setPlaying(false)
@@ -2648,9 +2650,9 @@ function linkPads() {
     colours: () => {
       const kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
-      return kit ? padColours(kit) : null
+      return kit ? padColours(kit, _padsView?.bank ?? 0) : null
     },
-    // Pad i is the same colour in every bank; muted/hasSound follow the bank the view shows.
+    // Pad colours and muted/hasSound patterns both follow the bank the view shows.
     patterns: () => {
       const kitId = padsKitId()
       const kit = kitId && kitFor(kitId, _hot.kits)
@@ -2678,7 +2680,7 @@ async function refreshPadLeds() {
   const seq = ++_padSeq
   // Only a kit is laid out as 16 pads; anything else hears the device's own notes.
   // The mirror's current frame, so a refresh does not paint over a blink in progress.
-  const map = kit ? await link.refresh(_padMirror?.snapshot() ?? padColours(kit)) : null
+  const map = kit ? await link.refresh(_padMirror?.snapshot() ?? padColours(kit, _padsView?.bank ?? 0)) : null
   if (link === _padLink && seq === _padSeq) MidiController.setNoteMap(_padDeviceKey, map)
 }
 
@@ -2806,10 +2808,28 @@ function initMidi() {
     }
     // Hot path: no store reads. Removed tracks are pruned by the store subscriber.
     const midiTracks = _hot.midiTracks
+    // A 16-pad controller (SMC-PAD) always plays the bank shown on screen rather
+    // than jumping Synth to whichever hardware bank the device was left on.
+    let preRouted = null
+    const isSmcPadNote = !detail.trackId && (detail.kind === 'note-on' || detail.kind === 'note-off') &&
+      SMC_PAD.match(detail.device) && detail.channel === SMC_PAD.pads.channel
+    if (isSmcPadNote) {
+      const rawKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}`
+      if (detail.kind === 'note-on') {
+        preRouted = midiRouteIds(detail, midiTracks)
+        if (preRouted.some(id => _hot.byId.get(id)?.instrument?.type === 'kit')) {
+          const mapped = _padBankTracker.on(rawKey, detail.pitch, _padsView?.bank ?? 0)
+          if (mapped !== null) detail = { ...detail, pitch: mapped }
+        }
+      } else {
+        const mapped = _padBankTracker.off(rawKey)
+        if (mapped !== null) detail = { ...detail, pitch: mapped }
+      }
+    }
     // A pads-view hit names its track; the keys keep routing by channel (and device) to the armed one.
     // The trackId suffix keeps a pad hit and a key on the same channel and pitch apart.
     const routeKey = `${detail.deviceKey ?? ''}:${detail.channel}:${detail.pitch}:${detail.trackId ?? ''}`
-    const route = () => (detail.trackId
+    const route = () => preRouted ?? (detail.trackId
       ? (_hot.byId.has(detail.trackId) ? [detail.trackId] : [])
       : midiRouteIds(detail, midiTracks))
     const ids = detail.kind === 'note-off' ? (_soundingRoutes.get(routeKey) || route()) : route()
@@ -2887,6 +2907,7 @@ function initMidi() {
     // The panic disposed the instruments those routes pointed at; a stale entry
     // would send the next note-off to something already gone.
     if (detail.kind === 'cc' && (detail.controller === 120 || detail.controller === 123)) {
+      _padBankTracker.dropPrefix(`${detail.deviceKey ?? ''}:${detail.channel}:`)
       for (const key of [..._soundingRoutes.keys()]) {
         if (key.startsWith(`${detail.deviceKey ?? ''}:${detail.channel}:`)) _soundingRoutes.delete(key)
       }
@@ -2902,6 +2923,7 @@ function initMidi() {
     // Only what a vanished device held or sounded is released; other devices play on.
     for (const { key } of vanished) {
       _channelPrograms.delete(key)
+      _padBankTracker.dropPrefix(`${key}:`)
       if (_holdState) _holdState = dropDeviceHold(_holdState, key)
       for (const [k, ids] of [..._soundingRoutes]) {
         if (!k.startsWith(`${key}:`)) continue
