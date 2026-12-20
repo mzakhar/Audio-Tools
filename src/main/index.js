@@ -335,6 +335,7 @@ ipcMain.handle('dawAssistant:propose', async (_event, request) => (await assista
 ipcMain.handle('dawAssistant:ask', async (_event, request) => (await assistant()).ask(request || {}))
 
 ipcMain.handle('dawPlugins:available', () => pluginHost().available())
+ipcMain.handle('dawPlugins:listAudioDevices', () => pluginHost().listAudioDevices())
 ipcMain.handle('dawPlugins:listFolders', () => pluginHost().listFolders())
 ipcMain.handle('dawPlugins:addFolder', async () => {
   const { filePaths, canceled } = await dialog.showOpenDialog({ properties: ['openDirectory'] })
@@ -349,6 +350,6 @@ ipcMain.handle('dawPlugins:unload', (_event, instanceId) => pluginHost().unload(
 ipcMain.handle('dawPlugins:setParam', (_event, instanceId, paramId, value) => pluginHost().setParam(instanceId, paramId, value))
 ipcMain.handle('dawPlugins:getState', (_event, instanceId) => pluginHost().getState(instanceId))
 ipcMain.handle('dawPlugins:setState', (_event, instanceId, stateBase64) => pluginHost().setState(instanceId, stateBase64))
-ipcMain.handle('dawPlugins:openEditor', (_event, instanceId) => pluginHost().openEditor(instanceId))
+ipcMain.handle('dawPlugins:openEditor', (_event, instanceId, opts) => pluginHost().openEditor(instanceId, opts || {}))
 ipcMain.handle('dawPlugins:renderInstrument', (_event, opts) => pluginHost().renderInstrument(opts || {}))
 ipcMain.handle('dawPlugins:processEffect', (_event, opts) => pluginHost().processEffect(opts || {}))

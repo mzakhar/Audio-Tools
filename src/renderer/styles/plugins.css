@@ -185,3 +185,36 @@
 .plugin-panel-actions .btn {
   white-space: nowrap;
 }
+
+.pm-audio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pm-audio-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pm-audio-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.pm-audio-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  background: var(--surface-control);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+}

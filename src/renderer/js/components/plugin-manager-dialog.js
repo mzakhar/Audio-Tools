@@ -35,6 +35,9 @@ export class PluginManagerDialog {
     this.statusEl = this.el.querySelector('#pm-status')
     this.foldersSection = this.el.querySelector('#pm-folders-section')
     this.foldersEl = this.el.querySelector('#pm-folders')
+    this.audioSection = this.el.querySelector('#pm-audio-section')
+    this.audioInEl = this.el.querySelector('#pm-audio-in')
+    this.audioOutEl = this.el.querySelector('#pm-audio-out')
     this.addFolderBtn = this.el.querySelector('#pm-add-folder-btn')
     this.scanBtn = this.el.querySelector('#pm-scan-btn')
     this.searchEl = this.el.querySelector('#pm-search')
@@ -62,6 +65,18 @@ export class PluginManagerDialog {
     })
 
     this.scanBtn?.addEventListener('click', () => this.runScan())
+
+    this.audioInEl?.addEventListener('change', () => {
+      const val = this.audioInEl.value
+      if (val === 'none') this.deps.registry.setAudioConfig({ inputDeviceId: 'none', enableInput: false })
+      else if (val === '') this.deps.registry.setAudioConfig({ inputDeviceId: null, enableInput: true })
+      else this.deps.registry.setAudioConfig({ inputDeviceId: Number(val), enableInput: true })
+    })
+
+    this.audioOutEl?.addEventListener('change', () => {
+      const val = this.audioOutEl.value
+      this.deps.registry.setAudioConfig({ outputDeviceId: val === '' ? null : Number(val) })
+    })
 
     this._unsub = this.deps.registry?.subscribe?.(() => {
       if (this.el?.open) this.render()
@@ -104,10 +119,46 @@ export class PluginManagerDialog {
     if (!this.el) return
     this.renderStatus()
     this.renderFolders()
+    this.renderAudioDevices()
     this.filtersEl?.querySelectorAll('.ib-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.filter === this.filter)
     })
     this.renderList()
+  }
+
+  renderAudioDevices() {
+    if (!this.audioSection || !this.audioInEl || !this.audioOutEl) return
+    const devs = this.deps.registry.audioDevices?.() || { available: false, inputs: [], outputs: [] }
+    const show = this.deps.registry.hasNativeBridge() && Boolean(devs.available)
+    this.audioSection.hidden = !show
+    if (!show) return
+
+    const prefs = this.deps.registry.audioConfig?.() || {}
+    const fill = (sel, items, defaults, current) => {
+      sel.innerHTML = ''
+      for (const [val, label] of defaults) {
+        const opt = document.createElement('option')
+        opt.value = val
+        opt.textContent = label
+        sel.appendChild(opt)
+      }
+      for (const d of items) {
+        const opt = document.createElement('option')
+        opt.value = String(d.id)
+        const api = d.hostApi ? ` [${d.hostApi.replace('Windows ', '')}]` : ''
+        opt.textContent = `${d.name}${api}`
+        sel.appendChild(opt)
+      }
+      sel.value = current
+    }
+
+    const curIn = prefs.enableInput === false || prefs.inputDeviceId === 'none'
+      ? 'none'
+      : (prefs.inputDeviceId != null ? String(prefs.inputDeviceId) : '')
+    const curOut = prefs.outputDeviceId != null ? String(prefs.outputDeviceId) : ''
+
+    fill(this.audioInEl, devs.inputs || [], [['', 'Default Mic / Input'], ['none', 'None (Output only)']], curIn)
+    fill(this.audioOutEl, devs.outputs || [], [['', 'Default Output']], curOut)
   }
 
   renderStatus() {

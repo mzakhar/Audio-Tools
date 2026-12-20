@@ -203,10 +203,10 @@ export function createPluginInstrument(descriptor, {
       if (!ok || disposed) return null
       return nativeBridge.setParam(instanceId, paramId, value)
     },
-    async openEditor() {
+    async openEditor(opts = {}) {
       const ok = await ensureLoaded()
       if (!ok || disposed) return null
-      return nativeBridge.openEditor(instanceId)
+      return nativeBridge.openEditor(instanceId, opts)
     },
     async getState() {
       if (!loaded || disposed) return null
@@ -378,10 +378,10 @@ export function createPluginEffectNode(ctx, params = {}, {
       ready.then(ok => { if (ok && !disposed) nativeBridge.setParam(instanceId, key, val).catch(() => {}) })
     },
     setBypass(next) { bypassed = Boolean(next) },
-    async openEditor() {
+    async openEditor(opts = {}) {
       const ok = await ready
       if (!ok || disposed) return null
-      return nativeBridge.openEditor(instanceId)
+      return nativeBridge.openEditor(instanceId, opts)
     },
     async getState() {
       const ok = await ready

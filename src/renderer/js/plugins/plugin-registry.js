@@ -7,12 +7,29 @@
 import { normalizePluginDescriptor } from '../../../shared/plugin-contract.js'
 import { listWebPlugins } from './web-plugins.js'
 
+const AUDIO_PREF_KEY = 'synth_vst3AudioPrefs'
+
+function readAudioPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(AUDIO_PREF_KEY))
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch (_) {
+    return {}
+  }
+}
+
+function writeAudioPrefs(prefs) {
+  try { localStorage.setItem(AUDIO_PREF_KEY, JSON.stringify(prefs)) } catch (_) {}
+}
+
 export function createPluginRegistry({
   nativeBridge = (typeof window !== 'undefined' ? window.dawPlugins : null) || null,
 } = {}) {
   const webPlugins = listWebPlugins()
   let nativePlugins = []
-  let nativeStatus = { available: false, backend: null, version: null, error: null }
+  let nativeStatus = { available: false, backend: null, version: null, liveAudio: false, error: null }
+  let audioDevices = { available: false, inputs: [], outputs: [], defaultInputId: null, defaultOutputId: null }
+  let audioPrefs = { inputDeviceId: null, outputDeviceId: null, enableInput: true, ...readAudioPrefs() }
   let folders = []
   const listeners = new Set()
 
@@ -27,6 +44,14 @@ export function createPluginRegistry({
   return {
     hasNativeBridge: () => Boolean(nativeBridge),
     nativeStatus: () => nativeStatus,
+    audioDevices: () => audioDevices,
+    audioConfig: () => ({ ...audioPrefs }),
+    setAudioConfig(patch = {}) {
+      audioPrefs = { ...audioPrefs, ...patch }
+      writeAudioPrefs(audioPrefs)
+      emit()
+      return { ...audioPrefs }
+    },
     folders: () => folders,
     list: () => all(),
     instruments: () => all().filter(p => p.isInstrument),
@@ -60,6 +85,11 @@ export function createPluginRegistry({
         nativePlugins = listed.map(normalizePluginDescriptor)
       } catch (_) {
         nativePlugins = []
+      }
+      if (typeof nativeBridge.listAudioDevices === 'function') {
+        try {
+          audioDevices = (await nativeBridge.listAudioDevices()) || audioDevices
+        } catch (_) {}
       }
       emit()
       return all()

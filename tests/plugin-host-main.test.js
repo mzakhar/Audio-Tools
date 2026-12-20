@@ -117,6 +117,10 @@ describe('plugin-host (Electron main process)', () => {
       const avail = await host.available()
       expect(avail.available).toBe(true)
 
+      const devs = await host.listAudioDevices()
+      expect(devs.available).toBe(true)
+      expect(devs.outputs.length).toBeGreaterThan(0)
+
       const scan = await host.scan()
       const koalaInst = scan.plugins.find(p => p.name === 'Koala Sampler (Instrument)')
       const koalaFx = scan.plugins.find(p => p.name === 'Koala FX')

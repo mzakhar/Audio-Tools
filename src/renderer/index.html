@@ -287,6 +287,13 @@
           <button id="pm-scan-btn" type="button" class="btn pm-small-btn">RESCAN VST3</button>
         </div>
         <div id="pm-folders"></div>
+        <div id="pm-audio-section" class="pm-audio-section" hidden>
+          <span class="pm-section-label">LIVE EDITOR AUDIO (MIC / OUTPUT)</span>
+          <div class="pm-audio-grid">
+            <label class="pm-audio-field"><span>Input</span><select id="pm-audio-in" aria-label="VST3 audio input"></select></label>
+            <label class="pm-audio-field"><span>Output</span><select id="pm-audio-out" aria-label="VST3 audio output"></select></label>
+          </div>
+        </div>
       </div>
       <div class="pm-toolbar">
         <input id="pm-search" class="pm-search" type="search" placeholder="Search plugins…" aria-label="Search plugins">

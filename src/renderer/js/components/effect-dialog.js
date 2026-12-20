@@ -184,7 +184,7 @@ export class EffectDialog {
           guiBtn.disabled = true
           guiBtn.textContent = 'EDITOR OPEN…'
           try {
-            const snap = await node.openEditor()
+            const snap = await node.openEditor(this.deps.registry.audioConfig?.() || {})
             if (snap) {
               this.deps.store.dispatch(SetEffectPluginState(trackId, effectId, snap.stateBase64, snap.params))
             }
